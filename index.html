@@ -1318,9 +1318,29 @@
         document.getElementById('supabasePermissionBanner')?.classList.add('hidden');
 
         if (data && data.payload && typeof data.payload === 'object') {
+          const offlineQueue = getOfflineQueue();
           const remoteTs = Number(data.payload.lastModified) || (data.updated_at ? Date.parse(data.updated_at) : 0) || 0;
           const localTs = Number(state.lastModified) || 0;
-          if (remoteTs >= localTs || Object.keys(state.monthsData).length <= 1) {
+
+          if (offlineQueue.length > 0) {
+            // Stáhni aktuální cloud data a bezpečně do nich přidej offline položky
+            Object.assign(state, data.payload);
+            normalizeAndMigrateState();
+            let mergedCount = 0;
+            offlineQueue.forEach(entry => {
+              ensureMonthExists(entry.ym);
+              const arr = state.monthsData[entry.ym][entry.cat];
+              if (Array.isArray(arr) && !arr.some(x => x.id === entry.item.id)) {
+                arr.push(entry.item);
+                mergedCount++;
+              }
+            });
+            saveOfflineQueue([]);
+            saveState(true);
+            renderAll();
+            await pushToSupabase(false);
+            if (mergedCount > 0) showToast(`☁️ Synchronizováno ${mergedCount} offline položek!`);
+          } else if (remoteTs >= localTs || Object.keys(state.monthsData).length <= 1) {
             Object.assign(state, data.payload);
             state.lastModified = Math.max(remoteTs, localTs);
             normalizeAndMigrateState();
@@ -1828,7 +1848,12 @@
         }
         item.amount = Math.round(amountCZK);
         state.monthsData[ym]['Cestování'].push(item);
-        showToast(`🏖️ Uloženo do ${trip.name}: ${formatCZK(item.amount)}`);
+        if (!navigator.onLine || !supabaseClient) {
+          enqueueOfflineItem(ym, 'Cestování', item);
+          showToast(`📴 Offline uloženo (${trip.name}): ${formatCZK(item.amount)}`, 'warn');
+        } else {
+          showToast(`🏖️ Uloženo do ${trip.name}: ${formatCZK(item.amount)}`);
+        }
       } else {
         let finalAmt = Math.round(parsed);
         const item = {
@@ -1844,7 +1869,12 @@
           item.assetManual = true;
         }
         state.monthsData[ym][rawCat].push(item);
-        showToast(`✅ Uloženo do ${rawCat}: ${formatCZK(item.amount)}`);
+        if (!navigator.onLine || !supabaseClient) {
+          enqueueOfflineItem(ym, rawCat, item);
+          showToast(`📴 Offline uloženo (${rawCat}): ${formatCZK(item.amount)}`, 'warn');
+        } else {
+          showToast(`✅ Uloženo do ${rawCat}: ${formatCZK(item.amount)}`);
+        }
       }
 
       document.getElementById('qaAmount').value = '';
@@ -4075,11 +4105,39 @@
       setInterval(update, 30000);
     }
 
-    async function bootAuthenticatedApp(showWelcome = false) {
+    const OFFLINE_QUEUE_KEY = 'monet_offline_queue_v1';
+    const AUTH_OK_KEY = 'monet_auth_ok_v1';
+
+    function getOfflineQueue() {
+      try {
+        const arr = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]');
+        return Array.isArray(arr) ? arr : [];
+      } catch {
+        return [];
+      }
+    }
+
+    function saveOfflineQueue(arr) {
+      try {
+        localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(arr || []));
+      } catch {}
+    }
+
+    function enqueueOfflineItem(ym, cat, item) {
+      const q = getOfflineQueue();
+      q.push({ ym, cat, item });
+      saveOfflineQueue(q);
+    }
+
+    async function bootAuthenticatedApp(showWelcome = false, offlineOnly = false) {
       document.getElementById('authOverlay')?.classList.add('hidden');
       loadLocalState();
       normalizeAndMigrateState();
       renderAll();
+      if (offlineOnly || !navigator.onLine || !supabaseClient) {
+        setDbStatus('err', 'Offline režim');
+        return;
+      }
       await pullFromSupabase(showWelcome);
     }
 
@@ -4103,14 +4161,30 @@
         }
         return;
       }
-      await bootAuthenticatedApp(true);
+      try { localStorage.setItem(AUTH_OK_KEY, '1'); } catch {}
+      await bootAuthenticatedApp(true, false);
     }
 
     async function handleAuthLogout() {
       if (supabaseClient) await supabaseClient.auth.signOut();
-      try { localStorage.removeItem(LOCAL_STORAGE_KEY); } catch {}
+      try {
+        localStorage.removeItem(LOCAL_STORAGE_KEY);
+        localStorage.removeItem(AUTH_OK_KEY);
+        localStorage.removeItem(OFFLINE_QUEUE_KEY);
+      } catch {}
       location.reload();
     }
+
+    window.addEventListener('online', async () => {
+      if (!supabaseClient) initSupabase();
+      if (!supabaseClient) return;
+      try {
+        const { data: { session } } = await supabaseClient.auth.getSession();
+        if (session) {
+          await pullFromSupabase(false);
+        }
+      } catch {}
+    });
 
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
@@ -4120,10 +4194,25 @@
       initSupabase();
       initModalScrollGuard();
       startLiveClock();
-      if (!supabaseClient) return;
-      const { data: { session } } = await supabaseClient.auth.getSession();
-      if (session) {
-        await bootAuthenticatedApp(false);
+
+      const wasLoggedIn = localStorage.getItem(AUTH_OK_KEY) === '1';
+      if (!navigator.onLine || !supabaseClient) {
+        if (wasLoggedIn) {
+          await bootAuthenticatedApp(false, true);
+        }
+        return;
+      }
+
+      try {
+        const { data: { session } } = await supabaseClient.auth.getSession();
+        if (session) {
+          try { localStorage.setItem(AUTH_OK_KEY, '1'); } catch {}
+          await bootAuthenticatedApp(false, false);
+        }
+      } catch {
+        if (wasLoggedIn) {
+          await bootAuthenticatedApp(false, true);
+        }
       }
     });
   </script>
