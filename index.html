@@ -2045,6 +2045,13 @@
       }
     }
 
+    function isTripFinished(trip) {
+      if (!trip?.dateTo) return false;
+      const d = new Date();
+      const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      return trip.dateTo < today;
+    }
+
     function refreshActiveTripRate() {
       const trip = getActiveTrip();
       if (trip) refreshTripRate(trip.id, true);
@@ -2054,6 +2061,7 @@
       if (!state.vacationMode || !navigator.onLine) return;
       const trip = getActiveTrip();
       if (!trip || trip.rateManual || trip.currency === 'CZK') return;
+      if (isTripFinished(trip)) return;   // ukončená dovolená si drží svůj kurz (obnovit jde jen ručně přes 🔄)
       if (Date.now() - (trip.rateFetchedAt || 0) < FX_MAX_AGE_MS) return;
       if (Date.now() - (fxLastAttempt[trip.id] || 0) < 10 * 60 * 1000) return; // po chybě to zkus až za 10 min
       refreshTripRate(trip.id, false);
@@ -3477,7 +3485,7 @@
                   <input type="text" inputmode="decimal" value="${trip.rate || 1}" onchange="updateTripFx('${trip.id}', 'rate', this.value)"
                     class="w-12 bg-transparent border-b border-slate-700 focus:border-amber-400 text-white font-mono font-bold text-right focus:outline-none" />
                   <span>Kč</span>
-                  <span class="text-[10px] text-slate-500 ml-1">${trip.rateManual ? '✍️ ručně' : (trip.rateDate ? '🔄 ' + new Date(trip.rateDate).toLocaleDateString('cs-CZ') : '')}</span>
+                  <span class="text-[10px] text-slate-500 ml-1">${trip.rateManual ? '✍️ ručně' : (isTripFinished(trip) ? '🔒 ukončeno' + (trip.rateDate ? ' · ' + new Date(trip.rateDate).toLocaleDateString('cs-CZ') : '') : (trip.rateDate ? '🔄 ' + new Date(trip.rateDate).toLocaleDateString('cs-CZ') : ''))}</span>
                 </div>
                 <!-- Row 4: Statistiky – dny, osoby, průměry -->
                 ${days > 0 ? `
