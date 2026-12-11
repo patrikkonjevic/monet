@@ -1155,7 +1155,9 @@
           id: a.id || generateId('ast'),
           name: normName,
           icon: a.icon || '💎',
-          marketValue: (a.marketValue === '' || a.marketValue === null || a.marketValue === undefined) ? null : Number(a.marketValue)
+          marketValue: (a.marketValue === '' || a.marketValue === null || a.marketValue === undefined) ? null : Number(a.marketValue),
+          t212: !!a.t212,
+          t212FetchedAt: Number(a.t212FetchedAt) || 0
         });
       });
       state.assetClasses = cleanedAssets.length ? cleanedAssets : JSON.parse(JSON.stringify(DEFAULT_ASSET_CLASSES));
@@ -2660,6 +2662,71 @@
       });
     }
 
+    // --- Trading 212: tržní hodnota přes Supabase Edge Function "t212" ---
+    const T212_MAX_AGE_MS = 30 * 60 * 1000;   // automaticky nejvýš jednou za 30 minut
+    let t212InFlight = false;
+    let t212LastAttempt = 0;
+
+    async function refreshT212Value(assetId, manual = false) {
+      const a = state.assetClasses.find(x => x.id === assetId);
+      if (!a || t212InFlight || !supabaseClient) return;
+      if (!navigator.onLine) {
+        if (manual) showToast('📡 Offline – Trading 212 teď nejde načíst.', 'warn');
+        return;
+      }
+      t212InFlight = true;
+      t212LastAttempt = Date.now();
+      if (manual) showToast('🔄 Načítám Trading 212...');
+      try {
+        const { data, error } = await supabaseClient.functions.invoke('t212', { method: 'POST' });
+        if (error) throw error;
+        if (!data || data.error) throw new Error(data?.error || 'Prázdná odpověď');
+        let value = Number(data.totalValue);
+        if (!(value >= 0)) throw new Error('Neplatná hodnota');
+        const cur = String(data.currency || 'CZK').toUpperCase();
+        if (cur !== 'CZK') {
+          const fx = await fetchFxRate(cur);
+          value = value * fx.rate;
+        }
+        a.marketValue = Math.round(value);
+        a.t212FetchedAt = Date.now();
+        saveState();
+        renderPortfolioView();
+        if (manual) showToast(`📈 ${a.name}: ${formatCZK(a.marketValue)} (Trading 212)`);
+      } catch (err) {
+        console.warn('Trading 212 chyba:', err);
+        if (manual) showToast('⚠️ Trading 212 se nepodařilo načíst: ' + (err?.message || err), 'warn');
+      } finally {
+        t212InFlight = false;
+      }
+    }
+
+    function maybeAutoRefreshT212() {
+      const a = state.assetClasses.find(x => x.t212);
+      if (!a || !navigator.onLine) return;
+      if (Date.now() - (a.t212FetchedAt || 0) < T212_MAX_AGE_MS) return;
+      if (Date.now() - t212LastAttempt < 5 * 60 * 1000) return;   // po chybě zkusit až za 5 min
+      refreshT212Value(a.id, false);
+    }
+
+    function toggleT212Link(assetId) {
+      const a = state.assetClasses.find(x => x.id === assetId);
+      if (!a) return;
+      if (a.t212) {
+        a.t212 = false;
+        saveState();
+        renderPortfolioView();
+        showToast(`🔗 ${a.name} odpojeno od Trading 212.`);
+        return;
+      }
+      state.assetClasses.forEach(x => { x.t212 = false; });   // napojené může být jen jedno portfolio
+      a.t212 = true;
+      a.t212FetchedAt = 0;
+      saveState();
+      renderPortfolioView();
+      refreshT212Value(a.id, true);
+    }
+
     function updateAssetMarketValueDirect(assetId, val, notify = false) {
       const a = state.assetClasses.find(x => x.id === assetId);
       if (!a) return;
@@ -2830,6 +2897,11 @@
                 <div class="text-sm font-extrabold text-white truncate">${escapeHtml(a.icon || '💎')} ${escapeHtml(a.name)}</div>
                 <span class="text-[11px] font-mono font-bold ${diff >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${diff >= 0 ? '+' : ''}${pct.toFixed(1)}%</span>
               </div>
+              ${a.t212 ? `
+              <button type="button" onclick="refreshT212Value('${a.id}', true)" class="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-sky-950/60 border border-sky-700/50 active:bg-sky-800/60 text-[11px] text-sky-200">
+                <span class="font-bold">🔄 Trading 212</span>
+                <span class="font-mono text-sky-300/80">${a.t212FetchedAt ? new Date(a.t212FetchedAt).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'nenačteno'}</span>
+              </button>` : ''}
               <div class="flex items-center justify-between text-xs">
                 <span class="text-slate-400">Vloženo:</span>
                 <span class="font-mono font-bold text-slate-200">${formatCZK(inv)}</span>
@@ -2845,6 +2917,9 @@
                 <span class="text-slate-500">Zisk/Ztráta:</span>
                 <span class="font-mono font-bold ${diff >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${diff >= 0 ? '+' : ''}${formatCZK(diff)}</span>
               </div>
+              <button type="button" onclick="toggleT212Link('${a.id}')" class="w-full text-[10px] py-1.5 rounded-lg ${a.t212 ? 'text-slate-500 active:bg-slate-800' : 'text-sky-400/80 active:bg-sky-950'}">
+                ${a.t212 ? 'Odpojit Trading 212' : '🔗 Napojit na Trading 212'}
+              </button>
             </div>
           `;
         }).join('');
@@ -2855,6 +2930,7 @@
           renderPortfolioView();
           showToast('↕️ Pořadí portfolií uloženo.');
         });
+        maybeAutoRefreshT212();
       }
 
       // Transactions list + Od-Do period filter
