@@ -265,7 +265,8 @@
               <input type="text" id="activeTripCurrencyInput" onchange="updateActiveTripCurrency(this.value)" placeholder="TRY" title="Měna dovolené" class="w-9 bg-transparent text-[10px] font-mono font-extrabold text-amber-300 uppercase text-center focus:outline-none" />
               <span class="text-[10px] text-slate-500">=</span>
               <input type="text" inputmode="decimal" id="activeTripRateInput" onchange="updateActiveTripRate(this.value)" placeholder="1" title="Kurz k CZK" class="w-12 bg-transparent text-[11px] font-mono font-bold text-white text-right focus:outline-none" />
-              <span class="text-[10px] text-slate-400">Kč</span>
+                            <span class="text-[10px] text-slate-400">Kč</span>
+              <button type="button" onclick="refreshActiveTripRate()" title="Načíst aktuální kurz" class="ml-0.5 -my-1 px-1.5 py-1 text-sm leading-none rounded-md active:bg-amber-500/20">🔄</button>
             </div>
           </div>
         </div>
@@ -1201,7 +1202,10 @@
         name: String(t.name || 'Dovolená'),
         note: String(t.note || ''),
         currency: String(t.currency || 'EUR').toUpperCase(),
-        rate: Number(t.rate) > 0 ? Number(t.rate) : 1
+        rate: Number(t.rate) > 0 ? Number(t.rate) : 1,
+        rateDate: t.rateDate || null,
+        rateFetchedAt: Number(t.rateFetchedAt) || 0,
+        rateManual: !!t.rateManual
       }));
       if (!state.activeTripId || !state.trips.some(t => t.id === state.activeTripId)) {
         state.activeTripId = state.trips[0]?.id || '';
@@ -1741,9 +1745,15 @@
       const trip = getActiveTrip();
       if (trip) {
         if (currInp) currInp.value = trip.currency || 'EUR';
-        if (rateInp) rateInp.value = trip.rate || 1;
+        if (rateInp) {
+          rateInp.value = trip.rate || 1;
+          rateInp.title = trip.rateManual
+            ? 'Ručně zadaný kurz (🔄 načte aktuální)'
+            : (trip.rateDate ? `Kurz z ${new Date(trip.rateDate).toLocaleDateString('cs-CZ')} (automaticky)` : 'Kurz k CZK');
+        }
       }
       updateQaCurrencyUI();
+      maybeAutoRefreshActiveTripRate();
     }
 
     function toggleVacationMode() {
@@ -1767,14 +1777,91 @@
       updateForeignPreview();
     }
 
+    // --- Automatické kurzy měn pro dovolené ---
+    const FX_MAX_AGE_MS = 6 * 60 * 60 * 1000;   // kurz se obnoví nejdřív po 6 hodinách
+    const fxInFlight = new Set();
+    const fxLastAttempt = {};
+
+    async function fetchFxRate(currency) {
+      const cur = String(currency || '').trim().toUpperCase();
+      if (!/^[A-Z]{3}$/.test(cur)) throw new Error('Neplatná měna');
+      if (cur === 'CZK') return { rate: 1, date: new Date().toISOString().slice(0, 10) };
+      const getJson = async (url) => {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 7000);
+        try {
+          const res = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          return await res.json();
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+      // 1) Frankfurter (kurzy ECB)
+      try {
+        const d = await getJson(`https://api.frankfurter.dev/v1/latest?base=${cur}&symbols=CZK`);
+        const r = Number(d?.rates?.CZK);
+        if (r > 0) return { rate: r, date: d.date };
+      } catch {}
+      // 2) Záloha: open.er-api.com (víc měn, např. exotické)
+      const d = await getJson(`https://open.er-api.com/v6/latest/${cur}`);
+      const r = Number(d?.rates?.CZK);
+      if (d?.result !== 'success' || !(r > 0)) throw new Error('Kurz nenalezen');
+      return { rate: r, date: new Date(d.time_last_update_utc || Date.now()).toISOString().slice(0, 10) };
+    }
+
+    async function refreshTripRate(tripId, manual = false) {
+      const trip = state.trips.find(t => t.id === tripId);
+      if (!trip || fxInFlight.has(tripId)) return;
+      if (!navigator.onLine) {
+        if (manual) showToast('📡 Offline – kurz teď nejde načíst.', 'warn');
+        return;
+      }
+      fxInFlight.add(tripId);
+      fxLastAttempt[tripId] = Date.now();
+      try {
+        const { rate, date } = await fetchFxRate(trip.currency);
+        trip.rate = Number(rate.toPrecision(5));
+        trip.rateDate = date;
+        trip.rateFetchedAt = Date.now();
+        trip.rateManual = false;
+        saveState();
+        renderVacationHeader();
+        updateForeignPreview();
+        if (state.activeTab === 'vacations') renderVacationsView();
+        if (manual) showToast(`💱 1 ${trip.currency} = ${trip.rate} Kč (kurz z ${new Date(date).toLocaleDateString('cs-CZ')})`);
+      } catch (err) {
+        console.warn('Kurz se nepodařilo načíst:', err);
+        if (manual) showToast(`⚠️ Kurz pro ${trip.currency} se nepodařilo načíst.`, 'warn');
+      } finally {
+        fxInFlight.delete(tripId);
+      }
+    }
+
+    function refreshActiveTripRate() {
+      const trip = getActiveTrip();
+      if (trip) refreshTripRate(trip.id, true);
+    }
+
+    function maybeAutoRefreshActiveTripRate() {
+      if (!state.vacationMode || !navigator.onLine) return;
+      const trip = getActiveTrip();
+      if (!trip || trip.rateManual || trip.currency === 'CZK') return;
+      if (Date.now() - (trip.rateFetchedAt || 0) < FX_MAX_AGE_MS) return;
+      if (Date.now() - (fxLastAttempt[trip.id] || 0) < 10 * 60 * 1000) return; // po chybě to zkus až za 10 min
+      refreshTripRate(trip.id, false);
+    }
+
     function updateActiveTripCurrency(val) {
       const trip = getActiveTrip();
       if (!trip) return;
       trip.currency = String(val || 'EUR').trim().toUpperCase().slice(0, 5) || 'EUR';
+      trip.rateManual = false;
       saveState();
       renderVacationHeader();
       updateForeignPreview();
       if (state.activeTab === 'vacations') renderVacationsView();
+      refreshTripRate(trip.id, true);
     }
 
     function updateActiveTripRate(val) {
@@ -1783,7 +1870,10 @@
       const num = parseFloat(String(val).replace(',', '.'));
       if (!isNaN(num) && num > 0) {
         trip.rate = num;
+        trip.rateManual = true;   // ručně zadaný kurz se už sám nepřepíše
+        trip.rateDate = null;
         saveState();
+        renderVacationHeader();
         updateForeignPreview();
         if (state.activeTab === 'vacations') renderVacationsView();
       }
@@ -2892,15 +2982,24 @@
     function updateTripFx(tripId, field, val) {
       const trip = state.trips.find(t => t.id === tripId);
       if (!trip) return;
+      let currencyChanged = false;
       if (field === 'currency') {
-        trip.currency = String(val || 'EUR').trim().toUpperCase().slice(0, 5) || 'EUR';
+        const cur = String(val || 'EUR').trim().toUpperCase().slice(0, 5) || 'EUR';
+        currencyChanged = cur !== trip.currency;
+        trip.currency = cur;
+        trip.rateManual = false;
       } else if (field === 'rate') {
         const num = parseFloat(String(val).replace(',', '.'));
-        if (!isNaN(num) && num > 0) trip.rate = num;
+        if (!isNaN(num) && num > 0) {
+          trip.rate = num;
+          trip.rateManual = true;
+          trip.rateDate = null;
+        }
       }
       saveState();
       renderVacationHeader();
       renderVacationsView();
+      if (currencyChanged) refreshTripRate(trip.id, true);
     }
 
     function handleAddTripItem(e, tripId) {
@@ -3035,6 +3134,7 @@
                   <input type="text" inputmode="decimal" value="${trip.rate || 1}" onchange="updateTripFx('${trip.id}', 'rate', this.value)"
                     class="w-12 bg-transparent border-b border-slate-700 focus:border-amber-400 text-white font-mono font-bold text-right focus:outline-none" />
                   <span>Kč</span>
+                  <span class="text-[10px] text-slate-500 ml-1">${trip.rateManual ? '✍️ ručně' : (trip.rateDate ? '🔄 ' + new Date(trip.rateDate).toLocaleDateString('cs-CZ') : '')}</span>
                 </div>
               </div>
             `}
