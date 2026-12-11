@@ -3485,7 +3485,7 @@
                   <input type="text" inputmode="decimal" value="${trip.rate || 1}" onchange="updateTripFx('${trip.id}', 'rate', this.value)"
                     class="w-12 bg-transparent border-b border-slate-700 focus:border-amber-400 text-white font-mono font-bold text-right focus:outline-none" />
                   <span>Kč</span>
-                  <span class="text-[10px] text-slate-500 ml-1">${trip.rateManual ? '✍️ ručně' : (isTripFinished(trip) ? '🔒 ukončeno' + (trip.rateDate ? ' · ' + new Date(trip.rateDate).toLocaleDateString('cs-CZ') : '') : (trip.rateDate ? '🔄 ' + new Date(trip.rateDate).toLocaleDateString('cs-CZ') : ''))}</span>
+                  <span class="text-[10px] text-slate-500 ml-1">${trip.rateManual ? '✍️ ručně' : (trip.rateDate ? '🔄 ' + new Date(trip.rateDate).toLocaleDateString('cs-CZ') : '')}</span>
                 </div>
                 <!-- Row 4: Statistiky – dny, osoby, průměry -->
                 ${days > 0 ? `
