@@ -1212,7 +1212,10 @@
         rateDate: t.rateDate || null,
         rateFetchedAt: Number(t.rateFetchedAt) || 0,
         rateManual: !!t.rateManual,
-        currencyManual: !!t.currencyManual
+        currencyManual: !!t.currencyManual,
+        dateFrom: t.dateFrom || '',
+        dateTo: t.dateTo || '',
+        persons: Math.max(1, parseInt(t.persons, 10) || 1)
       }));
       if (!state.activeTripId || !state.trips.some(t => t.id === state.activeTripId)) {
         state.activeTripId = state.trips[0]?.id || '';
@@ -3250,6 +3253,10 @@
       const nameChanged = newName && newName !== trip.name;
       if (newName) trip.name = newName;
       trip.note = newNote;
+      trip.dateFrom = document.getElementById(`editTripFrom_${tripId}`)?.value || '';
+      trip.dateTo = document.getElementById(`editTripTo_${tripId}`)?.value || '';
+      if (trip.dateFrom && trip.dateTo && trip.dateTo < trip.dateFrom) [trip.dateFrom, trip.dateTo] = [trip.dateTo, trip.dateFrom];
+      trip.persons = Math.max(1, parseInt(document.getElementById(`editTripPersons_${tripId}`)?.value, 10) || 1);
       state.editingTripId = null;
       const currencyChanged = nameChanged && applyDetectedCurrency(trip, true);
       saveState();
@@ -3356,6 +3363,28 @@
       });
     }
 
+    // Počet dní dovolené (včetně prvního i posledního dne). Probíhající dovolená se počítá do dneška.
+    function localDateStr(d = new Date()) {
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    function getTripDays(trip) {
+      if (!trip?.dateFrom) return 0;
+      const from = new Date(trip.dateFrom + 'T00:00:00');
+      const todayStr = localDateStr();
+      let toStr = trip.dateTo || todayStr;
+      if (trip.dateTo && trip.dateTo > todayStr && trip.dateFrom <= todayStr) toStr = todayStr;   // ještě probíhá
+      const to = new Date(toStr + 'T00:00:00');
+      const days = Math.round((to - from) / 86400000) + 1;
+      return days > 0 ? days : 0;
+    }
+
+    function formatTripDates(trip) {
+      if (!trip?.dateFrom) return '';
+      const f = d => new Date(d + 'T00:00:00').toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric' });
+      return trip.dateTo ? `${f(trip.dateFrom)} – ${f(trip.dateTo)}` : `od ${f(trip.dateFrom)}`;
+    }
+
     function renderVacationsView() {
       const grid = document.getElementById('vacationsCardsGrid');
       if (!grid) return;
@@ -3383,6 +3412,10 @@
         const subRows = Object.entries(bySub)
           .filter(([, val]) => val !== 0)
           .sort((a, b) => b[1] - a[1]);
+        const days = getTripDays(trip);
+        const persons = Math.max(1, trip.persons || 1);
+        const todayStr = localDateStr();
+        const ongoing = trip.dateFrom && trip.dateFrom <= todayStr && (!trip.dateTo || trip.dateTo >= todayStr);
 
         const dividerCls = tIdx < state.trips.length - 1 ? 'border-b-4 border-indigo-500/40 pb-6 mb-6' : 'pb-4';
 
@@ -3393,6 +3426,24 @@
               <form onsubmit="saveEditTrip(event, '${trip.id}')" class="space-y-2 bg-slate-950/90 border border-amber-500/50 rounded-xl p-2.5">
                 <input type="text" id="editTripName_${trip.id}" value="${escapeHtml(trip.name)}" required class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm font-bold text-amber-300" />
                 <input type="text" id="editTripNote_${trip.id}" value="${escapeHtml(trip.note || '')}" placeholder="Termín / poznámka k výletu..." class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200" />
+                <div class="grid grid-cols-2 gap-2">
+                  <label class="text-[11px] text-slate-400 space-y-1">
+                    <span>📅 Od</span>
+                    <input type="date" id="editTripFrom_${trip.id}" value="${trip.dateFrom || ''}" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-sm text-white" />
+                  </label>
+                  <label class="text-[11px] text-slate-400 space-y-1">
+                    <span>📅 Do</span>
+                    <input type="date" id="editTripTo_${trip.id}" value="${trip.dateTo || ''}" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-sm text-white" />
+                  </label>
+                </div>
+                <label class="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                  <span>👥 Počet osob (na rozpočítání)</span>
+                  <span class="flex items-center gap-1">
+                    <button type="button" onclick="const i=document.getElementById('editTripPersons_${trip.id}'); i.value=Math.max(1,(+i.value||1)-1)" class="w-10 h-10 rounded-lg bg-slate-800 active:bg-slate-700 text-white text-lg font-bold">−</button>
+                    <input type="number" inputmode="numeric" min="1" id="editTripPersons_${trip.id}" value="${trip.persons || 1}" class="w-12 h-10 bg-slate-900 border border-slate-700 rounded-lg text-center text-sm font-bold text-white" />
+                    <button type="button" onclick="const i=document.getElementById('editTripPersons_${trip.id}'); i.value=(+i.value||1)+1" class="w-10 h-10 rounded-lg bg-slate-800 active:bg-slate-700 text-white text-lg font-bold">+</button>
+                  </span>
+                </label>
                 <div class="flex justify-end gap-1.5">
                   <button type="button" onclick="cancelEditTrip()" class="px-3 py-1 rounded-lg bg-slate-800 text-slate-300 text-xs font-bold">Zrušit</button>
                   <button type="submit" class="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-extrabold">✓ Uložit</button>
@@ -3428,6 +3479,28 @@
                   <span>Kč</span>
                   <span class="text-[10px] text-slate-500 ml-1">${trip.rateManual ? '✍️ ručně' : (trip.rateDate ? '🔄 ' + new Date(trip.rateDate).toLocaleDateString('cs-CZ') : '')}</span>
                 </div>
+                <!-- Row 4: Statistiky – dny, osoby, průměry -->
+                ${days > 0 ? `
+                  <button type="button" onclick="startEditTrip('${trip.id}', 'name')" class="w-full mt-1.5 grid ${persons > 1 ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5 text-left">
+                    <div class="rounded-xl bg-slate-950/80 border border-slate-700/80 px-2.5 py-2">
+                      <div class="text-[10px] text-slate-400">📅 ${formatTripDates(trip)}</div>
+                      <div class="text-sm font-extrabold text-white">${days} ${days === 1 ? 'den' : (days < 5 ? 'dny' : 'dní')}${ongoing ? ' <span class="text-[10px] font-bold text-emerald-400">• probíhá</span>' : ''}</div>
+                    </div>
+                    <div class="rounded-xl bg-amber-950/40 border border-amber-500/30 px-2.5 py-2">
+                      <div class="text-[10px] text-amber-300/80">Ø na den</div>
+                      <div class="text-sm font-mono font-extrabold text-amber-200 tabular-nums">${formatCZK(Math.round(total / days))}</div>
+                    </div>
+                    ${persons > 1 ? `
+                    <div class="rounded-xl bg-sky-950/40 border border-sky-500/30 px-2.5 py-2">
+                      <div class="text-[10px] text-sky-300/80">👥 na osobu (${persons})</div>
+                      <div class="text-sm font-mono font-extrabold text-sky-200 tabular-nums">${formatCZK(Math.round(total / persons))}</div>
+                    </div>` : ''}
+                  </button>
+                ` : `
+                  <button type="button" onclick="startEditTrip('${trip.id}', 'name')" class="w-full mt-1.5 py-2.5 rounded-xl border border-dashed border-slate-600 text-xs text-slate-400 active:bg-slate-800">
+                    📅 Přidej termín a počet osob → uvidíš průměr na den
+                  </button>
+                `}
               </div>
             `}
 
@@ -3443,7 +3516,10 @@
                     <div class="relative z-10 grid grid-cols-3 items-center text-xs">
                       <span class="font-bold text-slate-100 truncate">${CATEGORY_ICONS[sc] || '⚙️'} ${escapeHtml(sc)}</span>
                       <span class="text-center font-mono font-extrabold text-amber-300">${pct} %</span>
-                      <span class="text-right font-mono font-bold text-white tabular-nums">${formatCZK(val)}</span>
+                      <span class="text-right tabular-nums leading-tight">
+                        <span class="block font-mono font-bold text-white">${formatCZK(val)}</span>
+                        ${days > 0 ? `<span class="block text-[10px] font-mono text-amber-200/80">Ø ${formatCZK(Math.round(val / days))}/den</span>` : ''}
+                      </span>
                     </div>
                   </div>
                 `;
