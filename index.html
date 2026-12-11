@@ -1294,78 +1294,158 @@
       }
     }
 
-    async function pullFromSupabase(showNotify = false) {
-      if (!supabaseClient) {
-        setDbStatus('err', 'Lokálně');
-        return;
-      }
-      setDbStatus('syncing', 'Načítám...');
+    // =========================================================================
+    // SYNCHRONIZACE SE SUPABASE (tříbodové slučování, ochrana proti přepsání)
+    // -------------------------------------------------------------------------
+    // Pamatujeme si poslední verzi, kterou toto zařízení vidělo v cloudu (base)
+    // a její updated_at. Před zápisem vždy stáhneme aktuální cloud. Pokud ho
+    // mezitím změnilo jiné zařízení, změny sloučíme (lokální + cloudové) a
+    // zapíšeme podmíněně jen tehdy, když se cloud mezitím znovu nezměnil.
+    // =========================================================================
+    const SYNC_META_KEY = 'monet_sync_meta_v1';
+    let syncMeta = loadSyncMeta();
+    let syncTimer = null;
+
+    function loadSyncMeta() {
       try {
-        const { data, error } = await supabaseClient
-          .from(DB_TABLE)
-          .select('payload, updated_at')
-          .eq('id', 'main')
-          .maybeSingle();
-
-        if (error) {
-          if (error.code === '42501') {
-            document.getElementById('supabasePermissionBanner')?.classList.remove('hidden');
-          }
-          setDbStatus('err', 'Chyba DB');
-          return;
-        }
-
-        document.getElementById('supabasePermissionBanner')?.classList.add('hidden');
-
-        if (data && data.payload && typeof data.payload === 'object') {
-          const offlineQueue = getOfflineQueue();
-          const remoteTs = Number(data.payload.lastModified) || (data.updated_at ? Date.parse(data.updated_at) : 0) || 0;
-          const localTs = Number(state.lastModified) || 0;
-
-          if (offlineQueue.length > 0) {
-            // Stáhni aktuální cloud data a bezpečně do nich přidej offline položky
-            Object.assign(state, data.payload);
-            normalizeAndMigrateState();
-            let mergedCount = 0;
-            offlineQueue.forEach(entry => {
-              ensureMonthExists(entry.ym);
-              const arr = state.monthsData[entry.ym][entry.cat];
-              if (Array.isArray(arr) && !arr.some(x => x.id === entry.item.id)) {
-                arr.push(entry.item);
-                mergedCount++;
-              }
-            });
-            saveOfflineQueue([]);
-            saveState(true);
-            renderAll();
-            await pushToSupabase(false);
-            if (mergedCount > 0) showToast(`☁️ Synchronizováno ${mergedCount} offline položek!`);
-          } else if (remoteTs >= localTs || Object.keys(state.monthsData).length <= 1) {
-            Object.assign(state, data.payload);
-            state.lastModified = Math.max(remoteTs, localTs);
-            normalizeAndMigrateState();
-            try {
-              localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(getSerializablePayload()));
-            } catch {}
-            renderAll();
-            setDbStatus('ok', 'Synchronizováno');
-            if (showNotify) showToast('☁️ Data načtena ze Supabase.');
-          } else {
-            // Local state is newer -> push it to cloud
-            await pushToSupabase(false);
-          }
-        } else {
-          setDbStatus('ok', 'Připojeno');
-          await pushToSupabase(false);
-        }
-      } catch (err) {
-        console.warn('Supabase pull error:', err);
-        setDbStatus('err', 'Offline');
-      }
+        const m = JSON.parse(localStorage.getItem(SYNC_META_KEY) || 'null');
+        if (m && typeof m === 'object') return { base: m.base || null, remoteUpdatedAt: m.remoteUpdatedAt || null };
+      } catch {}
+      return { base: null, remoteUpdatedAt: null };
     }
 
-    async function pushToSupabase(manual = false) {
+    function saveSyncMeta(base, remoteUpdatedAt) {
+      syncMeta = { base: base ? JSON.parse(JSON.stringify(base)) : null, remoteUpdatedAt: remoteUpdatedAt || null };
+      try { localStorage.setItem(SYNC_META_KEY, JSON.stringify(syncMeta)); } catch {}
+    }
+
+    function stableStringify(v) {
+      if (Array.isArray(v)) return '[' + v.map(stableStringify).join(',') + ']';
+      if (v && typeof v === 'object') {
+        return '{' + Object.keys(v).filter(k => v[k] !== undefined).sort()
+          .map(k => JSON.stringify(k) + ':' + stableStringify(v[k])).join(',') + '}';
+      }
+      return JSON.stringify(v === undefined ? null : v);
+    }
+
+    function sameData(a, b) {
+      return stableStringify(a) === stableStringify(b);
+    }
+
+    function withoutTs(p) {
+      if (!p || typeof p !== 'object') return p;
+      const { lastModified, ...rest } = p;
+      return rest;
+    }
+
+    function isPlainObj(v) {
+      return v !== null && typeof v === 'object' && !Array.isArray(v);
+    }
+
+    function isIdArray(arr) {
+      return Array.isArray(arr) && arr.length > 0 && arr.every(x => isPlainObj(x) && x.id !== undefined && x.id !== null);
+    }
+
+    // Tříbodové sloučení: base = společný předek, local = toto zařízení, remote = cloud.
+    // Při skutečném konfliktu (obě strany změnily totéž) vyhrává toto zařízení.
+    function mergeValues(base, local, remote) {
+      if (sameData(local, remote)) return local;
+      if (base !== undefined && sameData(local, base)) return remote;
+      if (base !== undefined && sameData(remote, base)) return local;
+
+      // Seznamy položek s id (výdaje, příjmy, trvalé příkazy, výlety...)
+      const lArr = Array.isArray(local), rArr = Array.isArray(remote);
+      if ((lArr || local === undefined) && (rArr || remote === undefined) &&
+          (isIdArray(local) || isIdArray(remote) || isIdArray(base))) {
+        const bMap = new Map((Array.isArray(base) ? base : []).filter(isPlainObj).map(x => [String(x.id), x]));
+        const lMap = new Map((local || []).filter(isPlainObj).map(x => [String(x.id), x]));
+        const rMap = new Map((remote || []).filter(isPlainObj).map(x => [String(x.id), x]));
+        const order = [];
+        (remote || []).forEach(x => isPlainObj(x) && order.push(String(x.id)));
+        (local || []).forEach(x => isPlainObj(x) && !rMap.has(String(x.id)) && order.push(String(x.id)));
+        const out = [];
+        for (const id of order) {
+          const b = bMap.get(id), l = lMap.get(id), r = rMap.get(id);
+          if (l && r) { out.push(mergeValues(b, l, r)); continue; }
+          if (l && !r) {
+            // V cloudu chybí: buď ji tu nově přidáme, nebo ji jiné zařízení smazalo
+            if (!b) out.push(l);                    // nová lokální položka
+            else if (!sameData(l, b)) out.push(l);  // smazaná jinde, ale tady upravená -> ponechat
+            continue;                               // smazaná jinde a tady beze změny -> smazat
+          }
+          if (r && !l) {
+            if (!b) out.push(r);                    // nová položka z jiného zařízení
+            else if (!sameData(r, b)) out.push(r);  // smazaná tady, ale jinde upravená -> ponechat
+            continue;                               // smazaná tady -> smazat
+          }
+        }
+        return out;
+      }
+
+      // Objekty (např. monthsData -> měsíce -> kategorie)
+      if ((isPlainObj(local) || local === undefined) && (isPlainObj(remote) || remote === undefined) &&
+          (isPlainObj(local) || isPlainObj(remote))) {
+        const b = isPlainObj(base) ? base : {};
+        const l = local || {}, r = remote || {};
+        const out = {};
+        const keys = new Set([...Object.keys(l), ...Object.keys(r)]);
+        for (const k of keys) {
+          const inL = k in l, inR = k in r, inB = k in b;
+          if (inL && inR) { out[k] = mergeValues(inB ? b[k] : undefined, l[k], r[k]); continue; }
+          if (inL && !inR) { if (!inB || !sameData(l[k], b[k])) out[k] = l[k]; continue; }
+          if (inR && !inL) { if (!inB || !sameData(r[k], b[k])) out[k] = r[k]; continue; }
+        }
+        return out;
+      }
+
+      // Jednoduché hodnoty nebo neslučitelné typy: vyhrává toto zařízení
+      return local === undefined ? remote : local;
+    }
+
+    function mergePayloads(base, local, remote) {
+      const merged = mergeValues(
+        base ? withoutTs(base) : undefined,
+        withoutTs(local),
+        withoutTs(remote)
+      );
+      merged.lastModified = Math.max(Number(local?.lastModified) || 0, Number(remote?.lastModified) || 0, Date.now());
+      return merged;
+    }
+
+    function applyPayloadToState(payload) {
+      Object.assign(state, payload);
+      normalizeAndMigrateState();
+      try {
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(getSerializablePayload()));
+      } catch {}
+    }
+
+    function applyOfflineQueueToState() {
+      const offlineQueue = getOfflineQueue();
+      if (!offlineQueue.length) return 0;
+      let added = 0;
+      offlineQueue.forEach(entry => {
+        ensureMonthExists(entry.ym);
+        const arr = state.monthsData[entry.ym][entry.cat];
+        if (Array.isArray(arr) && !arr.some(x => x.id === entry.item.id)) {
+          arr.push(entry.item);
+          added++;
+        }
+      });
+      return added;
+    }
+
+    function handleSyncError(error, manual) {
+      if (error && error.code === '42501') {
+        document.getElementById('supabasePermissionBanner')?.classList.remove('hidden');
+      }
+      setDbStatus('err', 'Chyba DB');
+      if (manual) showToast('❌ Chyba synchronizace se Supabase.', 'error');
+    }
+
+    async function syncWithCloud({ manual = false, notify = false } = {}) {
       if (!supabaseClient) {
+        setDbStatus('err', 'Lokálně');
         if (manual) showToast('⚠️ Supabase není dostupné, uloženo lokálně.', 'warn');
         return;
       }
@@ -1374,36 +1454,121 @@
         return;
       }
       isPushingSupabase = true;
-      setDbStatus('syncing', 'Ukládám...');
+      setDbStatus('syncing', 'Synchronizuji...');
+      let remoteChangesApplied = false;
       try {
-        const payload = getSerializablePayload();
-        const { error } = await supabaseClient
-          .from(DB_TABLE)
-          .upsert({ id: 'main', payload, updated_at: new Date().toISOString() }, { onConflict: 'id' });
-
-        if (error) {
-          if (error.code === '42501') {
-            document.getElementById('supabasePermissionBanner')?.classList.remove('hidden');
-          }
-          setDbStatus('err', 'Chyba uložení');
-          if (manual) showToast('❌ Chyba synchronizace se Supabase.', 'error');
-        } else {
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const { data: remote, error } = await supabaseClient
+            .from(DB_TABLE)
+            .select('payload, updated_at')
+            .eq('id', 'main')
+            .maybeSingle();
+          if (error) { handleSyncError(error, manual); return; }
           document.getElementById('supabasePermissionBanner')?.classList.add('hidden');
-          setDbStatus('ok', 'Synchronizováno');
-          if (manual) showToast('☁️ Synchronizováno se Supabase.');
+
+          const queuedCount = applyOfflineQueueToState();
+          const local = getSerializablePayload();
+
+          // V cloudu ještě nic není -> založit
+          if (!remote || !remote.payload || typeof remote.payload !== 'object') {
+            const ts = new Date().toISOString();
+            const { error: insErr } = await supabaseClient
+              .from(DB_TABLE)
+              .insert({ id: 'main', payload: local, updated_at: ts });
+            if (insErr) {
+              if (insErr.code === '23505') continue; // mezitím ho založilo jiné zařízení
+              handleSyncError(insErr, manual); return;
+            }
+            saveOfflineQueue([]);
+            saveSyncMeta(local, ts);
+            setDbStatus('ok', 'Synchronizováno');
+            if (manual) showToast('☁️ Synchronizováno se Supabase.');
+            return;
+          }
+
+          const remoteChanged = remote.updated_at !== syncMeta.remoteUpdatedAt;
+          let next = local;
+          if (remoteChanged) {
+            const freshDevice = !syncMeta.base && !(Number(local.lastModified) > 0);
+            next = freshDevice
+              ? JSON.parse(JSON.stringify(remote.payload))   // nové zařízení bez vlastních dat -> převzít cloud
+              : mergePayloads(syncMeta.base, local, remote.payload);
+            if (!sameData(withoutTs(next), withoutTs(local))) {
+              applyPayloadToState(next);
+              renderAll();
+              remoteChangesApplied = true;
+            }
+          }
+
+          // Cloud už obsahuje přesně to, co máme -> hotovo
+          if (sameData(withoutTs(next), withoutTs(remote.payload))) {
+            saveOfflineQueue([]);
+            saveSyncMeta(remote.payload, remote.updated_at);
+            setDbStatus('ok', 'Synchronizováno');
+            if (manual) showToast('☁️ Synchronizováno se Supabase.');
+            else if (notify && remoteChangesApplied) showToast('☁️ Data načtena ze Supabase.');
+            return;
+          }
+
+          // Podmíněný zápis: projde jen pokud cloud mezitím nikdo nezměnil
+          const ts = new Date().toISOString();
+          const { data: written, error: updErr } = await supabaseClient
+            .from(DB_TABLE)
+            .update({ payload: next, updated_at: ts })
+            .eq('id', 'main')
+            .eq('updated_at', remote.updated_at)
+            .select('updated_at');
+          if (updErr) { handleSyncError(updErr, manual); return; }
+          if (written && written.length) {
+            saveOfflineQueue([]);
+            saveSyncMeta(next, written[0].updated_at);
+            setDbStatus('ok', 'Synchronizováno');
+            if (queuedCount > 0) showToast(`☁️ Synchronizováno ${queuedCount} offline položek!`);
+            else if (manual) showToast('☁️ Synchronizováno se Supabase.');
+            else if (notify && remoteChangesApplied) showToast('☁️ Data načtena a sloučena.');
+            return;
+          }
+          // Jiné zařízení zapsalo mezi naším čtením a zápisem -> zkusit znovu
         }
+        setDbStatus('err', 'Konflikt');
+        if (manual) showToast('⚠️ Synchronizace se nepovedla, zkus to znovu.', 'warn');
       } catch (err) {
-        console.warn('Supabase push error:', err);
+        console.warn('Supabase sync error:', err);
         setDbStatus('err', 'Offline');
         if (manual) showToast('⚠️ Nepodařilo se spojit se Supabase.', 'warn');
       } finally {
         isPushingSupabase = false;
         if (pendingPushSupabase) {
           pendingPushSupabase = false;
-          pushToSupabase(false);
+          syncWithCloud();
         }
       }
     }
+
+    async function pullFromSupabase(showNotify = false) {
+      await syncWithCloud({ notify: showNotify });
+    }
+
+    async function pushToSupabase(manual = false) {
+      if (manual) {
+        clearTimeout(syncTimer);
+        await syncWithCloud({ manual: true });
+        return;
+      }
+      // Víc úprav rychle za sebou -> jedna synchronizace
+      clearTimeout(syncTimer);
+      syncTimer = setTimeout(() => syncWithCloud(), 800);
+    }
+
+    // Při návratu do appky (mobil na pozadí, jiná záložka) si stáhni změny z jiných zařízení
+    document.addEventListener('visibilitychange', async () => {
+      if (document.visibilityState !== 'visible' || !navigator.onLine || !supabaseClient) return;
+      try {
+        const { data: { session } } = await supabaseClient.auth.getSession();
+        if (session) await syncWithCloud({ notify: true });
+      } catch {}
+    });
+
 
     function copySqlGrantCommand() {
       const code = document.getElementById('sqlGrantCode')?.textContent || '';
@@ -4171,6 +4336,7 @@
         localStorage.removeItem(LOCAL_STORAGE_KEY);
         localStorage.removeItem(AUTH_OK_KEY);
         localStorage.removeItem(OFFLINE_QUEUE_KEY);
+        localStorage.removeItem(SYNC_META_KEY);
       } catch {}
       location.reload();
     }
