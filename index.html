@@ -262,7 +262,7 @@
             <select id="activeTripSelect" onchange="changeActiveTrip(this.value)" class="bg-slate-950 border border-amber-500/40 text-amber-300 rounded-lg px-2 py-1 text-[11px] font-semibold focus:outline-none max-w-[165px] sm:max-w-none"></select>
             <div id="headerTripFxBox" class="flex items-center gap-1 bg-slate-950 border border-amber-500/30 rounded-lg px-2 py-1">
               <span class="text-[10px] text-slate-400">1</span>
-              <input type="text" id="activeTripCurrencyInput" onchange="updateActiveTripCurrency(this.value)" placeholder="TRY" title="Měna dovolené" class="w-9 bg-transparent text-[10px] font-mono font-extrabold text-amber-300 uppercase text-center focus:outline-none" />
+              <input type="text" id="activeTripCurrencyInput" list="currencyList" autocomplete="off" onchange="updateActiveTripCurrency(this.value)" placeholder="TRY" title="Měna dovolené" class="w-9 bg-transparent text-[10px] font-mono font-extrabold text-amber-300 uppercase text-center focus:outline-none" />
               <span class="text-[10px] text-slate-500">=</span>
               <input type="text" inputmode="decimal" id="activeTripRateInput" onchange="updateActiveTripRate(this.value)" placeholder="1" title="Kurz k CZK" class="w-12 bg-transparent text-[11px] font-mono font-bold text-white text-right focus:outline-none" />
                             <span class="text-[10px] text-slate-400">Kč</span>
@@ -590,7 +590,8 @@
     <section id="view-vacations" class="hidden space-y-4">
       <form id="newTripCreationFormBox" onsubmit="handleCreateTripForm(event)" class="grid grid-cols-1 sm:grid-cols-12 gap-2 bg-slate-900/70 border border-slate-800 rounded-xl p-2.5">
         <div class="sm:col-span-5">
-          <input type="text" id="newTripNameInput" required placeholder="Název dovolené (např. 🇹🇷 Istanbul 11/26)" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-bold text-white" />
+          <input oninput="updateNewTripCurrencyHint(this.value)" type="text" id="newTripNameInput" required placeholder="Název dovolené (např. 🇹🇷 Istanbul 11/26)" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-bold text-white" />
+          <div id="newTripCurrencyHint" class="text-[11px] text-amber-300/90 px-1 min-h-[1em]"></div>
         </div>
         <div class="sm:col-span-4">
           <input type="text" id="newTripNoteInput" placeholder="Poznámka k výletu (volitelné)" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200" />
@@ -1207,7 +1208,8 @@
         rate: Number(t.rate) > 0 ? Number(t.rate) : 1,
         rateDate: t.rateDate || null,
         rateFetchedAt: Number(t.rateFetchedAt) || 0,
-        rateManual: !!t.rateManual
+        rateManual: !!t.rateManual,
+        currencyManual: !!t.currencyManual
       }));
       if (!state.activeTripId || !state.trips.some(t => t.id === state.activeTripId)) {
         state.activeTripId = state.trips[0]?.id || '';
@@ -1779,6 +1781,135 @@
       updateForeignPreview();
     }
 
+    // --- Měny: našeptávač a rozpoznání měny z názvu dovolené ---
+    const CURRENCY_INFO = {
+      EUR: ['euro', '🇪🇺'], USD: ['americký dolar', '🇺🇸'], GBP: ['britská libra', '🇬🇧'], CHF: ['švýcarský frank', '🇨🇭'],
+      PLN: ['polský zlotý', '🇵🇱'], HUF: ['maďarský forint', '🇭🇺'], TRY: ['turecká lira', '🇹🇷'], HRK: ['chorvatská kuna (už neplatí)', '🇭🇷'],
+      DKK: ['dánská koruna', '🇩🇰'], SEK: ['švédská koruna', '🇸🇪'], NOK: ['norská koruna', '🇳🇴'], ISK: ['islandská koruna', '🇮🇸'],
+      RON: ['rumunský lei', '🇷🇴'], RSD: ['srbský dinár', '🇷🇸'], BAM: ['bosenská marka', '🇧🇦'], MKD: ['makedonský denár', '🇲🇰'],
+      ALL: ['albánský lek', '🇦🇱'], UAH: ['ukrajinská hřivna', '🇺🇦'], GEL: ['gruzínské lari', '🇬🇪'], EGP: ['egyptská libra', '🇪🇬'],
+      MAD: ['marocký dirham', '🇲🇦'], TND: ['tuniský dinár', '🇹🇳'], AED: ['dirham SAE', '🇦🇪'], ILS: ['izraelský šekel', '🇮🇱'],
+      JOD: ['jordánský dinár', '🇯🇴'], THB: ['thajský baht', '🇹🇭'], VND: ['vietnamský dong', '🇻🇳'], IDR: ['indonéská rupie', '🇮🇩'],
+      MYR: ['malajsijský ringgit', '🇲🇾'], SGD: ['singapurský dolar', '🇸🇬'], JPY: ['japonský jen', '🇯🇵'], CNY: ['čínský jüan', '🇨🇳'],
+      KRW: ['jihokorejský won', '🇰🇷'], INR: ['indická rupie', '🇮🇳'], LKR: ['srílanská rupie', '🇱🇰'], MVR: ['maledivská rupie', '🇲🇻'],
+      AUD: ['australský dolar', '🇦🇺'], NZD: ['novozélandský dolar', '🇳🇿'], CAD: ['kanadský dolar', '🇨🇦'], MXN: ['mexické peso', '🇲🇽'],
+      BRL: ['brazilský real', '🇧🇷'], ZAR: ['jihoafrický rand', '🇿🇦'], KES: ['keňský šilink', '🇰🇪'], TZS: ['tanzanský šilink', '🇹🇿'],
+      CUP: ['kubánské peso', '🇨🇺'], DOP: ['dominikánské peso', '🇩🇴'], PHP: ['filipínské peso', '🇵🇭'], HKD: ['hongkongský dolar', '🇭🇰'],
+      QAR: ['katarský rijál', '🇶🇦'], OMR: ['ománský rijál', '🇴🇲'], CZK: ['česká koruna', '🇨🇿']
+    };
+    delete CURRENCY_INFO.HRK; // Chorvatsko platí eurem
+
+    const COUNTRY_CURRENCY = {
+      AT: 'EUR', BE: 'EUR', HR: 'EUR', CY: 'EUR', EE: 'EUR', FI: 'EUR', FR: 'EUR', DE: 'EUR', GR: 'EUR', IE: 'EUR',
+      IT: 'EUR', LV: 'EUR', LT: 'EUR', LU: 'EUR', MT: 'EUR', NL: 'EUR', PT: 'EUR', SK: 'EUR', SI: 'EUR', ES: 'EUR',
+      BG: 'EUR', ME: 'EUR', XK: 'EUR', AD: 'EUR', MC: 'EUR', SM: 'EUR', VA: 'EUR',
+      GB: 'GBP', US: 'USD', PL: 'PLN', HU: 'HUF', CH: 'CHF', LI: 'CHF', TR: 'TRY', DK: 'DKK', SE: 'SEK', NO: 'NOK',
+      IS: 'ISK', RO: 'RON', RS: 'RSD', BA: 'BAM', MK: 'MKD', AL: 'ALL', UA: 'UAH', GE: 'GEL', EG: 'EGP', MA: 'MAD',
+      TN: 'TND', AE: 'AED', IL: 'ILS', JO: 'JOD', TH: 'THB', VN: 'VND', ID: 'IDR', MY: 'MYR', SG: 'SGD', JP: 'JPY',
+      CN: 'CNY', KR: 'KRW', IN: 'INR', LK: 'LKR', MV: 'MVR', AU: 'AUD', NZ: 'NZD', CA: 'CAD', MX: 'MXN', BR: 'BRL',
+      ZA: 'ZAR', KE: 'KES', TZ: 'TZS', CU: 'CUP', DO: 'DOP', PH: 'PHP', HK: 'HKD', QA: 'QAR', OM: 'OMR', CZ: 'CZK'
+    };
+
+    // Klíčová slova (bez diakritiky, malými písmeny) -> kód země
+    const PLACE_KEYWORDS = {
+      AT: 'rakousko austria viden vieden wien vienna salzburg innsbruck solden kaprun',
+      DE: 'nemecko germany berlin mnichov munchen munich drazdany dresden hamburk hamburg',
+      FR: 'francie france pariz paris nice nizza lyon marseille korsika',
+      IT: 'italie italy rim roma rome milan milano benatky venezia florencie neapol sicilie sardinie garda dolomity',
+      ES: 'spanelsko spain madrid barcelona mallorca malorka tenerife kanary gran canaria ibiza valencie sevilla',
+      PT: 'portugalsko portugal lisabon lisbon porto madeira algarve azory',
+      GR: 'recko greece atheny kreta rhodos korfu kos zakynthos santorini thassos lefkada',
+      HR: 'chorvatsko croatia split zadar dubrovnik istrie makarska zagreb hvar brac krk',
+      SK: 'slovensko tatry bratislava', SI: 'slovinsko ljubljana lublan bled',
+      NL: 'nizozemsko holandsko amsterdam', BE: 'belgie brusel bruggy', IE: 'irsko dublin',
+      FI: 'finsko helsinky laponsko', EE: 'estonsko tallinn', LV: 'lotyssko riga', LT: 'litva vilnius',
+      MT: 'malta', CY: 'kypr cyprus', LU: 'lucembursko', BG: 'bulharsko sofie burgas varna',
+      ME: 'cerna hora montenegro budva kotor',
+      GB: 'anglie britanie skotsko londyn london edinburgh manchester liverpool',
+      US: 'usa amerika new york kalifornie florida las vegas miami chicago',
+      PL: 'polsko varsava krakov gdansk wroclaw', HU: 'madarsko budapest balaton',
+      CH: 'svycarsko zurich zeneva geneva zermatt bern', TR: 'turecko istanbul antalya alanya side bodrum kapadokie',
+      DK: 'dansko kodan copenhagen', SE: 'svedsko stockholm', NO: 'norsko oslo lofoty bergen', IS: 'island reykjavik',
+      RO: 'rumunsko bukurest', RS: 'srbsko belehrad', BA: 'bosna sarajevo mostar', MK: 'makedonie ochrid',
+      AL: 'albanie tirana saranda', UA: 'ukrajina kyjev lvov', GE: 'gruzie tbilisi batumi',
+      EG: 'egypt hurghada sharm marsa alam', MA: 'maroko marakes', TN: 'tunisko djerba',
+      AE: 'emiraty dubaj dubai abu dhabi', IL: 'izrael jeruzalem tel aviv', JO: 'jordansko petra',
+      TH: 'thajsko bangkok phuket krabi samui', VN: 'vietnam hanoj', ID: 'indonesie bali', MY: 'malajsie',
+      SG: 'singapur', JP: 'japonsko tokio tokyo kjoto', CN: 'cina peking', KR: 'korea soul', IN: 'indie',
+      LK: 'sri lanka', MV: 'maledivy', AU: 'australie sydney', NZ: 'novy zeland', CA: 'kanada toronto vancouver',
+      MX: 'mexiko cancun', BR: 'brazilie rio', ZA: 'kapske mesto', KE: 'kena', TZ: 'tanzanie zanzibar',
+      CU: 'kuba', DO: 'dominikana', PH: 'filipiny', QA: 'katar', OM: 'oman', CZ: 'cesko praha'
+    };
+
+    function stripDiacritics(str) {
+      return String(str || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+    }
+
+    function detectCurrencyFromName(name) {
+      const raw = String(name || '');
+      // 1) Vlajka (dvojice regionálních písmen, např. 🇹🇷)
+      const flag = raw.match(/[\u{1F1E6}-\u{1F1FF}]{2}/u);
+      if (flag) {
+        const cc = [...flag[0]].map(ch => String.fromCharCode(ch.codePointAt(0) - 0x1F1E6 + 65)).join('');
+        if (COUNTRY_CURRENCY[cc]) return COUNTRY_CURRENCY[cc];
+      }
+      // 2) Název státu nebo města (zvládne i skloňování: Budapešti, Londýně, Řecku…)
+      const text = ' ' + stripDiacritics(raw).replace(/[^a-z]+/g, ' ') + ' ';
+      const words = text.trim().split(' ');
+      const EXACT_ONLY = ['petra', 'nice', 'indie', 'katar', 'korea', 'kypr', 'malta'];
+      const MULTI = ['sri lanka', 'abu dhabi', 'tel aviv', 'cerna hora', 'new york', 'las vegas', 'novy zeland', 'kapske mesto', 'marsa alam', 'gran canaria'];
+      for (const [cc, kw] of Object.entries(PLACE_KEYWORDS)) {
+        for (const m of MULTI) {
+          if (kw.includes(m) && text.includes(' ' + m + ' ')) return COUNTRY_CURRENCY[cc];
+        }
+        for (const k of kw.split(' ')) {
+          if (MULTI.some(m => m.split(' ').includes(k))) continue;
+          if (k.length < 5 || EXACT_ONLY.includes(k)) {
+            if (words.includes(k)) return COUNTRY_CURRENCY[cc];
+          } else {
+            const stem = k.replace(/[aeiouy]+$/, '');
+            if (words.some(w => w.startsWith(stem))) return COUNTRY_CURRENCY[cc];
+          }
+        }
+      }
+      return null;
+    }
+
+    function currencyLabel(code) {
+      const info = CURRENCY_INFO[code];
+      return info ? `${info[1]} ${code} – ${info[0]}` : code;
+    }
+
+    function renderCurrencyDatalist() {
+      if (document.getElementById('currencyList')) return;
+      const dl = document.createElement('datalist');
+      dl.id = 'currencyList';
+      dl.innerHTML = Object.entries(CURRENCY_INFO)
+        .map(([code, [name, flag]]) => `<option value="${code}" label="${flag} ${escapeHtml(name)}">${flag} ${escapeHtml(name)}</option>`)
+        .join('');
+      document.body.appendChild(dl);
+    }
+
+    function updateNewTripCurrencyHint(val) {
+      const hint = document.getElementById('newTripCurrencyHint');
+      if (!hint) return;
+      const cur = detectCurrencyFromName(val);
+      hint.textContent = cur ? `💱 Měna: ${currencyLabel(cur)}` : (String(val || '').trim() ? '💱 Měnu nepoznám – nastavíš ji pak u dovolené' : '');
+    }
+
+    // Po přejmenování dovolené: nastav měnu podle názvu, pokud ji uživatel nezměnil ručně
+    function applyDetectedCurrency(trip, notify = true) {
+      if (!trip || trip.currencyManual) return false;
+      const cur = detectCurrencyFromName(trip.name);
+      if (!cur || cur === trip.currency) return false;
+      trip.currency = cur;
+      trip.rateManual = false;
+      trip.rateFetchedAt = 0;
+      if (notify) showToast(`💱 Měna nastavena podle názvu: ${currencyLabel(cur)}`);
+      refreshTripRate(trip.id, false);
+      return true;
+    }
+
     // --- Automatické kurzy měn pro dovolené ---
     const FX_MAX_AGE_MS = 6 * 60 * 60 * 1000;   // kurz se obnoví nejdřív po 6 hodinách
     const fxInFlight = new Set();
@@ -1859,6 +1990,7 @@
       if (!trip) return;
       trip.currency = String(val || 'EUR').trim().toUpperCase().slice(0, 5) || 'EUR';
       trip.rateManual = false;
+      trip.currencyManual = true;
       saveState();
       renderVacationHeader();
       updateForeignPreview();
@@ -2679,7 +2811,15 @@
       if (manual) showToast('🔄 Načítám Trading 212...');
       try {
         const { data, error } = await supabaseClient.functions.invoke('t212', { method: 'POST' });
-        if (error) throw error;
+        if (error) {
+          let msg = error.message;
+          try {
+            const status = error.context?.status;
+            const body = await error.context?.json();
+            msg = `${status || ''} ${body?.error || body?.msg || body?.message || msg}${body?.detail ? ' – ' + body.detail : ''}`.trim();
+          } catch {}
+          throw new Error(msg);
+        }
         if (!data || data.error) throw new Error(data?.error || 'Prázdná odpověď');
         let value = Number(data.totalValue);
         if (!(value >= 0)) throw new Error('Neplatná hodnota');
@@ -2997,15 +3137,18 @@
       const name = (document.getElementById('newTripNameInput').value || '').trim();
       const note = (document.getElementById('newTripNoteInput').value || '').trim();
       if (!name) return;
-      const trip = { id: generateId('trip'), name, note, currency: 'EUR', rate: 25 };
+      const detected = detectCurrencyFromName(name);
+      const trip = { id: generateId('trip'), name, note, currency: detected || 'EUR', rate: 25, currencyManual: false };
       state.trips.unshift(trip);
       state.activeTripId = trip.id;
       document.getElementById('newTripNameInput').value = '';
       document.getElementById('newTripNoteInput').value = '';
+      updateNewTripCurrencyHint('');
       saveState();
       renderVacationHeader();
       renderVacationsView();
-      showToast(`🏖️ Dovolená „${name}“ vytvořena.`);
+      showToast(`🏖️ Dovolená „${name}“ vytvořena${detected ? ' • ' + currencyLabel(detected) : ''}.`);
+      refreshTripRate(trip.id, false);
     }
 
     function toggleTripExpand(tripId) {
@@ -3033,13 +3176,15 @@
       if (!trip) return;
       const newName = (document.getElementById(`editTripName_${tripId}`)?.value || '').trim();
       const newNote = (document.getElementById(`editTripNote_${tripId}`)?.value || '').trim();
+      const nameChanged = newName && newName !== trip.name;
       if (newName) trip.name = newName;
       trip.note = newNote;
       state.editingTripId = null;
+      const currencyChanged = nameChanged && applyDetectedCurrency(trip, true);
       saveState();
       renderVacationHeader();
       renderVacationsView();
-      showToast('💾 Hlavička dovolené uložena.');
+      if (!currencyChanged) showToast('💾 Hlavička dovolené uložena.');
     }
 
     function deleteTrip(tripId) {
@@ -3064,6 +3209,7 @@
         currencyChanged = cur !== trip.currency;
         trip.currency = cur;
         trip.rateManual = false;
+        if (currencyChanged) trip.currencyManual = true;
       } else if (field === 'rate') {
         const num = parseFloat(String(val).replace(',', '.'));
         if (!isNaN(num) && num > 0) {
@@ -3204,7 +3350,7 @@
                 <!-- Row 3: Frameless FX Rate aligned left -->
                 <div class="flex items-center gap-1 text-xs text-slate-400 pt-0.5">
                   <span>Kurz: 1</span>
-                  <input type="text" value="${escapeHtml(trip.currency || 'EUR')}" onchange="updateTripFx('${trip.id}', 'currency', this.value)"
+                  <input type="text" list="currencyList" autocomplete="off" value="${escapeHtml(trip.currency || 'EUR')}" onchange="updateTripFx('${trip.id}', 'currency', this.value)"
                     class="w-10 bg-transparent border-b border-slate-700 focus:border-amber-400 text-amber-300 font-mono font-extrabold uppercase text-center focus:outline-none" />
                   <span>=</span>
                   <input type="text" inputmode="decimal" value="${trip.rate || 1}" onchange="updateTripFx('${trip.id}', 'rate', this.value)"
@@ -4534,6 +4680,7 @@
 
     document.addEventListener('DOMContentLoaded', async () => {
       initSupabase();
+      renderCurrencyDatalist();
       initModalScrollGuard();
       startLiveClock();
 
