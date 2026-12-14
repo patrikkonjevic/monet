@@ -1200,7 +1200,7 @@
           name: normName,
           icon: a.icon || '💎',
           marketValue: (a.marketValue === '' || a.marketValue === null || a.marketValue === undefined) ? null : Number(a.marketValue),
-          link: ['t212', 'coinbase'].includes(a.link) ? a.link : (a.t212 ? 't212' : null),
+          link: getAssetLink({ name: String(a.name).trim() }),
           linkFetchedAt: Number(a.linkFetchedAt || a.t212FetchedAt) || 0
         });
       });
@@ -1219,6 +1219,7 @@
         }
         state.migratedT212Name = true;
       }
+      state.assetClasses.forEach(a => { a.link = getAssetLink(a); });
 
       // Normalize monthsData
       if (Object.keys(state.monthsData).length === 0) {
@@ -1391,6 +1392,7 @@
       try { localStorage.setItem(SYNC_META_KEY, JSON.stringify(syncMeta)); } catch {}
       cloudSyncedOnce = true;
       renderStandingReminder();
+      maybeAutoRefreshLinked();
     }
 
     function stableStringify(v) {
@@ -1633,6 +1635,8 @@
       clearTimeout(syncTimer);
       syncTimer = setTimeout(() => syncWithCloud(), 800);
     }
+
+    window.addEventListener('online', () => setTimeout(maybeAutoRefreshLinked, 1500));
 
     // Při návratu do appky (mobil na pozadí, jiná záložka) si stáhni změny z jiných zařízení
     document.addEventListener('visibilitychange', async () => {
@@ -2934,6 +2938,19 @@
     }
 
     // --- Napojené účty (Trading 212, Coinbase): tržní hodnota přes Supabase Edge Functions ---
+    // Napojení je dané názvem karty: „Trading 212“ -> Trading 212 API, „Krypto“ -> Coinbase API
+    function getAssetLink(a) {
+      const n = String(a?.name || '').trim().toLowerCase();
+      if (n === 'trading 212' || n === 't212') return 't212';
+      if (n === 'krypto' || n === 'crypto') return 'coinbase';
+      return null;
+    }
+
+    // DPS a Životko: tržní hodnota = vložené peníze (nic nevydělávají, jen se sčítají platby)
+    function isValueEqualsInvested(a) {
+      return /dps|penz|život|zivot/.test(String(a?.name || '').toLowerCase());
+    }
+
     const LINK_PROVIDERS = {
       t212: { label: 'Trading 212', fn: 't212' },
       coinbase: { label: 'Coinbase', fn: 'coinbase' }
@@ -2997,26 +3014,6 @@
         if (Date.now() - (linkLastAttempt[a.link] || 0) < 5 * 60 * 1000) return;   // po chybě zkusit až za 5 min
         refreshLinkedValue(a.id, false);
       });
-    }
-
-    function setAssetLink(assetId, provider) {
-      const a = state.assetClasses.find(x => x.id === assetId);
-      if (!a) return;
-      if (!provider) {
-        const label = LINK_PROVIDERS[a.link]?.label || '';
-        a.link = null;
-        saveState();
-        renderPortfolioView();
-        showToast(`🔗 ${a.name} odpojeno od ${label}.`);
-        return;
-      }
-      // Jeden účet může být napojený jen na jedno portfolio
-      state.assetClasses.forEach(x => { if (x.link === provider) x.link = null; });
-      a.link = provider;
-      a.linkFetchedAt = 0;
-      saveState();
-      renderPortfolioView();
-      refreshLinkedValue(a.id, true);
     }
 
     function updateAssetMarketValueDirect(assetId, val, notify = false) {
@@ -3108,7 +3105,7 @@
       let totalMarket = 0;
       state.assetClasses.forEach(a => {
         const inv = investedByAsset[a.name] || 0;
-        const mv = (a.marketValue !== null && a.marketValue !== undefined) ? Number(a.marketValue) : inv;
+        const mv = isValueEqualsInvested(a) ? inv : ((a.marketValue !== null && a.marketValue !== undefined) ? Number(a.marketValue) : inv);
         totalInvested += inv;
         totalMarket += mv;
       });
@@ -3179,7 +3176,8 @@
       if (grid) {
         grid.innerHTML = state.assetClasses.map((a, idx) => {
           const inv = investedByAsset[a.name] || 0;
-          const hasMv = a.marketValue !== null && a.marketValue !== undefined;
+          const autoInv = isValueEqualsInvested(a);
+          const hasMv = !autoInv && a.marketValue !== null && a.marketValue !== undefined;
           const mv = hasMv ? Number(a.marketValue) : inv;
           const diff = mv - inv;
           const pct = inv > 0 ? (diff / inv) * 100 : 0;
@@ -3200,23 +3198,21 @@
               </div>
               <div class="flex items-center justify-between gap-2 text-xs">
                 <span class="text-slate-400 shrink-0">Tržní:</span>
+                ${autoInv ? `
+                <span class="text-right leading-tight">
+                  <span class="block font-mono font-extrabold text-cyan-300">${formatCZK(inv)}</span>
+                  <span class="block text-[10px] text-slate-500">= vloženo (automaticky)</span>
+                </span>` : (a.link ? `
+                <span class="font-mono font-extrabold text-cyan-300">${hasMv ? formatCZK(mv) : '—'}</span>` : `
                 <input type="text" inputmode="decimal" value="${hasMv ? a.marketValue : ''}" placeholder="${Math.round(inv)}"
                   oninput="updateAssetMarketValueDirect('${a.id}', this.value, false)"
                   onchange="updateAssetMarketValueDirect('${a.id}', this.value, true)"
-                  class="w-28 bg-slate-900 border border-slate-700 focus:border-cyan-400 rounded-lg px-2 py-1 text-right font-mono font-extrabold text-cyan-300 focus:outline-none" />
+                  class="w-28 bg-slate-900 border border-slate-700 focus:border-cyan-400 rounded-lg px-2 py-1 text-right font-mono font-extrabold text-cyan-300 focus:outline-none" />`)}
               </div>
               <div class="flex items-center justify-between text-[11px] pt-1 border-t border-slate-800/80">
                 <span class="text-slate-500">Zisk/Ztráta:</span>
                 <span class="font-mono font-bold ${diff >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${diff >= 0 ? '+' : ''}${formatCZK(diff)}</span>
               </div>
-              ${a.link ? `
-              <button type="button" onclick="setAssetLink('${a.id}', null)" class="w-full text-[10px] py-1.5 rounded-lg text-slate-500 active:bg-slate-800">Odpojit ${LINK_PROVIDERS[a.link]?.label || ''}</button>
-              ` : `
-              <div class="grid grid-cols-2 gap-1.5">
-                ${Object.entries(LINK_PROVIDERS).map(([key, p]) => `
-                  <button type="button" onclick="setAssetLink('${a.id}', '${key}')" class="py-2 rounded-lg border border-sky-800/50 text-[10px] text-sky-400/90 active:bg-sky-950">🔗 ${p.label}</button>
-                `).join('')}
-              </div>`}
             </div>
           `;
         }).join('');
@@ -4648,7 +4644,7 @@
       const colors = ['#38bdf8', '#8b5cf6', '#10b981', '#f59e0b', '#ec4899', '#6366f1'];
       const rows = state.assetClasses.map((a, i) => {
         const inv = investedByAsset[a.name] || 0;
-        const mv = (a.marketValue !== null && a.marketValue !== undefined) ? Number(a.marketValue) : inv;
+        const mv = isValueEqualsInvested(a) ? inv : ((a.marketValue !== null && a.marketValue !== undefined) ? Number(a.marketValue) : inv);
         return { name: a.name, icon: a.icon || '💎', inv, mv, color: colors[i % colors.length] };
       }).filter(r => r.inv > 0 || r.mv > 0);
 
