@@ -1085,30 +1085,71 @@
       ALL_CATEGORIES = [...EXPENSE_CATEGORIES, ...FINANCE_CATEGORIES, ...INCOME_CATEGORIES];
     }
 
+    // --- Aktiva: vlastní názvy se nikdy nepřepisují, staré zkratky se jen napárují na existující karty ---
+    function findAssetBy(test) {
+      return (state.assetClasses || []).find(a => a && a.name && test(a, String(a.name).toLowerCase()));
+    }
+
+    function getDefaultAssetName() {
+      const a = findAssetBy(x => x.link === 't212') ||
+        findAssetBy((x, n) => n === 'akcie') ||
+        findAssetBy((x, n) => /akci|trading|t212|etf/.test(n)) ||
+        (state.assetClasses || [])[0];
+      return a?.name || 'Akcie';
+    }
+
+    function resolveAssetGroup(group) {
+      const tests = {
+        stocks: (x, n) => x.link === 't212' || /akci|trading|t212|etf/.test(n),
+        portu: (x, n) => n.includes('portu'),
+        fondee: (x, n) => n.includes('fondee'),
+        dps: (x, n) => /dps|dip|penz/.test(n),
+        krypto: (x, n) => x.link === 'coinbase' || /krypto|crypto|bitcoin|btc/.test(n),
+        byt: (x, n) => /byt|nemovit/.test(n),
+        sporici: (x, n) => /spoř|spor|rezerv/.test(n),
+        zivot: (x, n) => /život|zivot/.test(n)
+      };
+      if (group === 'portu' || group === 'fondee') {
+        const own = findAssetBy(tests[group]);
+        return own ? own.name : getDefaultAssetName();   // dokud nemáš kartu Portu/Fondee, patří k akciím
+      }
+      if (group === 'stocks') return getDefaultAssetName();
+      return findAssetBy(tests[group])?.name || null;
+    }
+
     function normalizeAssetName(name) {
       const raw = String(name || '').trim();
+      if (!raw) return getDefaultAssetName();
       const low = raw.toLowerCase();
-      if (!raw) return 'Akcie';
-      if (low === 'portu' || low === 'trading 212' || low === 't212' || low === 'etf' || low.includes('akcie')) return 'Akcie';
-      if (low === 'dip' || low === 'dps' || low.includes('penzij')) return 'DPS';
-      if (low === 'bitcoin' || low === 'btc' || low.includes('krypto') || low.includes('crypto')) return 'Krypto';
-      if (low.includes('byt') || low.includes('nemovit')) return 'Investiční byt';
-      if (low.includes('spoř') || low.includes('spor') || low.includes('rezerv')) return 'Spořicí účet';
-      return raw;
+      // Existující karta (i přejmenovaná) má vždy přednost
+      const exact = findAssetBy((x, n) => n === low);
+      if (exact) return exact.name;
+      // Staré zkratky z dřívějších verzí appky
+      let group = null;
+      if (low === 'portu') group = 'portu';
+      else if (low === 'fondee') group = 'fondee';
+      else if (['trading 212', 'trading212', 't212', 'etf', 'akcie'].includes(low) || low.includes('akcie')) group = 'stocks';
+      else if (low === 'dip' || low === 'dps' || low.includes('penzij')) group = 'dps';
+      else if (low === 'bitcoin' || low === 'btc' || low.includes('krypto') || low.includes('crypto')) group = 'krypto';
+      else if (low.includes('byt') || low.includes('nemovit')) group = 'byt';
+      else if (low.includes('spoř') || low.includes('spor') || low.includes('rezerv')) group = 'sporici';
+      return (group && resolveAssetGroup(group)) || raw;
     }
 
     function inferAssetFromNote(note) {
       const low = String(note || '').toLowerCase();
       if (!low) return null;
-      if (low.includes('dps') || low.includes('dip') || low.includes('penzij')) return 'DPS';
-      if (low.includes('btc') || low.includes('bitcoin') || low.includes('krypto') || low.includes('eth') || low.includes('sol')) return 'Krypto';
-      if (low.includes('byt') || low.includes('hypot') || low.includes('nemovit')) return 'Investiční byt';
-      if (low.includes('život') || low.includes('zivot')) {
-        const found = (state.assetClasses || []).find(a => a.name.toLowerCase().includes('život') || a.name.toLowerCase().includes('zivot'));
-        if (found) return found.name;
-      }
-      if (low.includes('portu') || low.includes('trading') || low.includes('t212') || low.includes('etf') || low.includes('akci')) return 'Akcie';
-      if (low.includes('spoř') || low.includes('spor') || low.includes('účet') || low.includes('ucet')) return 'Spořicí účet';
+      const words = ' ' + low.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ') + ' ';
+      const has = (...ws) => ws.some(w => words.includes(' ' + w + ' '));
+      const starts = (...ws) => ws.some(w => new RegExp(' ' + w).test(words));
+      if (starts('dps', 'dip', 'penzij', 'penzijk')) return resolveAssetGroup('dps');
+      if (starts('portu')) return resolveAssetGroup('portu');
+      if (starts('fondee')) return resolveAssetGroup('fondee');
+      if (has('btc', 'eth', 'sol', 'ada', 'xrp') || starts('bitcoin', 'ethereum', 'solana', 'krypt', 'crypto', 'coinbase')) return resolveAssetGroup('krypto');
+      if (starts('byt', 'hypot', 'nemovit')) return resolveAssetGroup('byt');
+      if (starts('zivot', 'zivko')) return resolveAssetGroup('zivot');
+      if (has('t212', 'etf') || starts('trading', 'akci')) return resolveAssetGroup('stocks');
+      if (starts('spor', 'ucet')) return resolveAssetGroup('sporici');
       return null;
     }
 
@@ -1151,9 +1192,9 @@
       const cleanedAssets = [];
       state.assetClasses.forEach(a => {
         if (!a || !a.name) return;
-        const normName = normalizeAssetName(a.name);
-        if (seenAssets.has(normName)) return;
-        seenAssets.add(normName);
+        const normName = String(a.name).trim();
+        if (!normName || seenAssets.has(normName.toLowerCase())) return;
+        seenAssets.add(normName.toLowerCase());
         cleanedAssets.push({
           id: a.id || generateId('ast'),
           name: normName,
@@ -1164,6 +1205,20 @@
         });
       });
       state.assetClasses = cleanedAssets.length ? cleanedAssets : JSON.parse(JSON.stringify(DEFAULT_ASSET_CLASSES));
+
+      // Jednorázově: karta „Akcie“ napojená na Trading 212 -> „Trading 212“
+      if (!state.migratedT212Name) {
+        const ak = state.assetClasses.find(a => a.name === 'Akcie');
+        if (ak && !state.assetClasses.some(a => a.name.toLowerCase() === 'trading 212')) {
+          ak.name = 'Trading 212';
+          Object.values(state.monthsData || {}).forEach(m => (m?.Finance || []).forEach(it => {
+            if (!it.asset || it.asset === 'Akcie') it.asset = 'Trading 212';
+          }));
+          (state.standingOrders || []).forEach(so => { if (so.asset === 'Akcie') so.asset = 'Trading 212'; });
+          if (state.selectedAsset === 'Akcie') state.selectedAsset = 'Trading 212';
+        }
+        state.migratedT212Name = true;
+      }
 
       // Normalize monthsData
       if (Object.keys(state.monthsData).length === 0) {
@@ -1190,10 +1245,11 @@
                 item.asset = it.asset;
               } else {
                 const inferred = inferAssetFromNote(item.note);
-                if (inferred && (!it.asset || normalizeAssetName(it.asset) === 'Akcie')) {
+                const current = it.asset ? normalizeAssetName(it.asset) : '';
+                if (inferred && (!current || current === getDefaultAssetName())) {
                   item.asset = inferred;
                 } else {
-                  item.asset = normalizeAssetName(it.asset || inferred || 'Akcie');
+                  item.asset = current || inferred || getDefaultAssetName();
                 }
               }
             }
@@ -1227,7 +1283,7 @@
         category: so.category || 'Bydlení',
         amount: Number(so.amount) || 0,
         note: String(so.note || ''),
-        asset: so.category === 'Finance' ? (so.asset || 'Akcie') : '',
+        asset: so.category === 'Finance' ? (so.asset || getDefaultAssetName()) : '',
         active: so.active !== false
       }));
 
@@ -1239,7 +1295,7 @@
       });
 
       if (!state.selectedAsset || !state.assetClasses.some(a => a.name === state.selectedAsset)) {
-        state.selectedAsset = state.assetClasses[0]?.name || 'Akcie';
+        state.selectedAsset = state.assetClasses[0]?.name || getDefaultAssetName();
       }
     }
 
@@ -1257,6 +1313,7 @@
         vacationMode: state.vacationMode,
         activeTripId: state.activeTripId,
         standingAppliedMonths: state.standingAppliedMonths || {},
+        migratedT212Name: !!state.migratedT212Name,
         lastModified: state.lastModified || Date.now()
       };
     }
@@ -2336,7 +2393,7 @@
         if (rawCat === 'Finance') {
           finalAmt = state.financeDir === 'out' ? -Math.abs(finalAmt) : Math.abs(finalAmt);
           item.amount = finalAmt;
-          item.asset = state.selectedAsset || 'Akcie';
+          item.asset = state.selectedAsset || getDefaultAssetName();
           item.assetManual = true;
         }
         state.monthsData[ym][rawCat].push(item);
@@ -2720,7 +2777,7 @@
         ts: getCurrentTimestampStr()
       };
       if (cat === 'Finance') {
-        item.asset = state.selectedAsset || 'Akcie';
+        item.asset = state.selectedAsset || getDefaultAssetName();
         item.assetManual = true;
       }
       state.monthsData[ym][cat].push(item);
@@ -3043,7 +3100,7 @@
       const investedByAsset = {};
       state.assetClasses.forEach(a => { investedByAsset[a.name] = 0; });
       txs.forEach(t => {
-        const k = t.asset || 'Akcie';
+        const k = t.asset || getDefaultAssetName();
         investedByAsset[k] = (investedByAsset[k] || 0) + (Number(t.amount) || 0);
       });
 
@@ -3706,7 +3763,7 @@
       const category = document.getElementById('soCategory').value;
       const amount = Number(document.getElementById('soAmount').value);
       const note = (document.getElementById('soNote').value || '').trim();
-      const asset = category === 'Finance' ? (document.getElementById('soAsset').value || 'Akcie') : '';
+      const asset = category === 'Finance' ? (document.getElementById('soAsset').value || getDefaultAssetName()) : '';
       if (!category || isNaN(amount) || amount === 0 || !note) return;
 
       state.standingOrders.push({
@@ -3741,7 +3798,7 @@
       so.category = document.getElementById(`editSoCat_${id}`).value;
       so.amount = Math.round(Number(document.getElementById(`editSoAmt_${id}`).value) || 0);
       so.note = (document.getElementById(`editSoNote_${id}`).value || '').trim() || so.category;
-      so.asset = so.category === 'Finance' ? (document.getElementById(`editSoAsset_${id}`).value || 'Akcie') : '';
+      so.asset = so.category === 'Finance' ? (document.getElementById(`editSoAsset_${id}`).value || getDefaultAssetName()) : '';
       state.editingStandingOrderId = null;
       saveState();
       renderStandingOrdersView();
@@ -3813,7 +3870,7 @@
           soId: so.id
         };
         if (so.category === 'Finance') {
-          item.asset = so.asset || 'Akcie';
+          item.asset = so.asset || getDefaultAssetName();
           item.assetManual = true;
         }
         state.monthsData[ym][so.category].push(item);
