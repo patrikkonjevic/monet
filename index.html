@@ -3563,7 +3563,7 @@
                   <button type="button" onclick="startEditTrip('${trip.id}', 'name')" class="w-full mt-1.5 grid ${persons > 1 ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5 text-left">
                     <div class="rounded-xl bg-slate-950/80 border border-slate-700/80 px-2.5 py-2">
                       <div class="text-[10px] text-slate-400">📅 ${formatTripDates(trip)}</div>
-                      <div class="text-sm font-extrabold text-white">${days} ${days === 1 ? 'den' : (days < 5 ? 'dny' : 'dní')}${ongoing ? ' <span class="text-[10px] font-bold text-emerald-400">• probíhá</span>' : ''}</div>
+                      <div class="text-sm font-extrabold text-white">${days} ${days === 1 ? 'den' : (days < 5 ? 'dny' : 'dní')}${days > 1 ? ` <span class="text-[10px] font-bold text-slate-400">/ ${days - 1} ${days - 1 === 1 ? 'noc' : (days - 1 < 5 ? 'noci' : 'nocí')}</span>` : ''}${ongoing ? ' <span class="text-[10px] font-bold text-emerald-400">• probíhá</span>' : ''}</div>
                     </div>
                     <div class="rounded-xl bg-amber-950/40 border border-amber-500/30 px-2.5 py-2">
                       <div class="text-[10px] text-amber-300/80">Ø na den</div>
@@ -3597,7 +3597,9 @@
                       <span class="text-center font-mono font-extrabold text-amber-300">${pct} %</span>
                       <span class="text-right tabular-nums leading-tight">
                         <span class="block font-mono font-bold text-white">${formatCZK(val)}</span>
-                        ${days > 0 ? `<span class="block text-[10px] font-mono text-amber-200/80">Ø ${formatCZK(Math.round(val / days))}/den</span>` : ''}
+                        ${days > 0 ? (/ubyt/i.test(sc)
+                          ? `<span class="block text-[10px] font-mono text-amber-200/80">Ø ${formatCZK(Math.round(val / Math.max(1, days - 1)))}/noc</span>`
+                          : `<span class="block text-[10px] font-mono text-amber-200/80">Ø ${formatCZK(Math.round(val / days))}/den</span>`) : ''}
                       </span>
                     </div>
                   </div>
