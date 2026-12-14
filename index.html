@@ -3519,7 +3519,11 @@
       const monthsDesc = Object.keys(state.monthsData).sort().reverse();
       const defaultYm = monthsDesc[0] || getCurrentYearMonth();
 
-      const sortedTrips = getSortedTrips();
+      // Karta Dovolené: čistě podle data – nahoře nejnovější (budoucí), dole nejstarší; bez termínu úplně nahoře
+      const sortedTrips = [...state.trips].sort((a, b) => {
+        const da = a.dateFrom || '9999-99-99', db = b.dateFrom || '9999-99-99';
+        return db.localeCompare(da);
+      });
       grid.innerHTML = sortedTrips.map((trip, tIdx) => {
         const items = getTripAllItems(trip.id);
         const total = items.reduce((s, it) => s + (Number(it.amount) || 0), 0);
