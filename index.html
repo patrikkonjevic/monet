@@ -1159,8 +1159,8 @@
           name: normName,
           icon: a.icon || '💎',
           marketValue: (a.marketValue === '' || a.marketValue === null || a.marketValue === undefined) ? null : Number(a.marketValue),
-          t212: !!a.t212,
-          t212FetchedAt: Number(a.t212FetchedAt) || 0
+          link: ['t212', 'coinbase'].includes(a.link) ? a.link : (a.t212 ? 't212' : null),
+          linkFetchedAt: Number(a.linkFetchedAt || a.t212FetchedAt) || 0
         });
       });
       state.assetClasses = cleanedAssets.length ? cleanedAssets : JSON.parse(JSON.stringify(DEFAULT_ASSET_CLASSES));
@@ -2876,23 +2876,29 @@
       });
     }
 
-    // --- Trading 212: tržní hodnota přes Supabase Edge Function "t212" ---
-    const T212_MAX_AGE_MS = 30 * 60 * 1000;   // automaticky nejvýš jednou za 30 minut
-    let t212InFlight = false;
-    let t212LastAttempt = 0;
+    // --- Napojené účty (Trading 212, Coinbase): tržní hodnota přes Supabase Edge Functions ---
+    const LINK_PROVIDERS = {
+      t212: { label: 'Trading 212', fn: 't212' },
+      coinbase: { label: 'Coinbase', fn: 'coinbase' }
+    };
+    const LINK_MAX_AGE_MS = 30 * 60 * 1000;   // automaticky nejvýš jednou za 30 minut
+    const linkInFlight = new Set();
+    const linkLastAttempt = {};
 
-    async function refreshT212Value(assetId, manual = false) {
+    async function refreshLinkedValue(assetId, manual = false) {
       const a = state.assetClasses.find(x => x.id === assetId);
-      if (!a || t212InFlight || !supabaseClient) return;
+      const provider = a && LINK_PROVIDERS[a.link];
+      if (!provider || linkInFlight.has(a.link) || !supabaseClient) return;
       if (!navigator.onLine) {
-        if (manual) showToast('📡 Offline – Trading 212 teď nejde načíst.', 'warn');
+        if (manual) showToast(`📡 Offline – ${provider.label} teď nejde načíst.`, 'warn');
         return;
       }
-      t212InFlight = true;
-      t212LastAttempt = Date.now();
-      if (manual) showToast('🔄 Načítám Trading 212...');
+      const key = a.link;
+      linkInFlight.add(key);
+      linkLastAttempt[key] = Date.now();
+      if (manual) showToast(`🔄 Načítám ${provider.label}...`);
       try {
-        const { data, error } = await supabaseClient.functions.invoke('t212', { method: 'POST' });
+        const { data, error } = await supabaseClient.functions.invoke(provider.fn, { method: 'POST' });
         if (error) {
           let msg = error.message;
           try {
@@ -2911,42 +2917,49 @@
           value = value * fx.rate;
         }
         a.marketValue = Math.round(value);
-        a.t212FetchedAt = Date.now();
+        a.linkFetchedAt = Date.now();
         saveState();
         renderPortfolioView();
-        if (manual) showToast(`📈 ${a.name}: ${formatCZK(a.marketValue)} (Trading 212)`);
+        if (manual) {
+          const extra = Array.isArray(data.unpriced) && data.unpriced.length ? ` (bez ceny: ${data.unpriced.join(', ')})` : '';
+          showToast(`📈 ${a.name}: ${formatCZK(a.marketValue)} (${provider.label})${extra}`);
+        }
       } catch (err) {
-        console.warn('Trading 212 chyba:', err);
-        if (manual) showToast('⚠️ Trading 212 se nepodařilo načíst: ' + (err?.message || err), 'warn');
+        console.warn(`${provider.label} chyba:`, err);
+        if (manual) showToast(`⚠️ ${provider.label} se nepodařilo načíst: ` + (err?.message || err), 'warn');
       } finally {
-        t212InFlight = false;
+        linkInFlight.delete(key);
       }
     }
 
-    function maybeAutoRefreshT212() {
-      const a = state.assetClasses.find(x => x.t212);
-      if (!a || !navigator.onLine) return;
-      if (Date.now() - (a.t212FetchedAt || 0) < T212_MAX_AGE_MS) return;
-      if (Date.now() - t212LastAttempt < 5 * 60 * 1000) return;   // po chybě zkusit až za 5 min
-      refreshT212Value(a.id, false);
+    function maybeAutoRefreshLinked() {
+      if (!navigator.onLine) return;
+      state.assetClasses.forEach(a => {
+        if (!a.link || !LINK_PROVIDERS[a.link]) return;
+        if (Date.now() - (a.linkFetchedAt || 0) < LINK_MAX_AGE_MS) return;
+        if (Date.now() - (linkLastAttempt[a.link] || 0) < 5 * 60 * 1000) return;   // po chybě zkusit až za 5 min
+        refreshLinkedValue(a.id, false);
+      });
     }
 
-    function toggleT212Link(assetId) {
+    function setAssetLink(assetId, provider) {
       const a = state.assetClasses.find(x => x.id === assetId);
       if (!a) return;
-      if (a.t212) {
-        a.t212 = false;
+      if (!provider) {
+        const label = LINK_PROVIDERS[a.link]?.label || '';
+        a.link = null;
         saveState();
         renderPortfolioView();
-        showToast(`🔗 ${a.name} odpojeno od Trading 212.`);
+        showToast(`🔗 ${a.name} odpojeno od ${label}.`);
         return;
       }
-      state.assetClasses.forEach(x => { x.t212 = false; });   // napojené může být jen jedno portfolio
-      a.t212 = true;
-      a.t212FetchedAt = 0;
+      // Jeden účet může být napojený jen na jedno portfolio
+      state.assetClasses.forEach(x => { if (x.link === provider) x.link = null; });
+      a.link = provider;
+      a.linkFetchedAt = 0;
       saveState();
       renderPortfolioView();
-      refreshT212Value(a.id, true);
+      refreshLinkedValue(a.id, true);
     }
 
     function updateAssetMarketValueDirect(assetId, val, notify = false) {
@@ -3119,10 +3132,10 @@
                 <div class="text-sm font-extrabold text-white truncate">${escapeHtml(a.icon || '💎')} ${escapeHtml(a.name)}</div>
                 <span class="text-[11px] font-mono font-bold ${diff >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${diff >= 0 ? '+' : ''}${pct.toFixed(1)}%</span>
               </div>
-              ${a.t212 ? `
-              <button type="button" onclick="refreshT212Value('${a.id}', true)" class="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-sky-950/60 border border-sky-700/50 active:bg-sky-800/60 text-[11px] text-sky-200">
-                <span class="font-bold">🔄 Trading 212</span>
-                <span class="font-mono text-sky-300/80">${a.t212FetchedAt ? new Date(a.t212FetchedAt).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'nenačteno'}</span>
+              ${a.link && LINK_PROVIDERS[a.link] ? `
+              <button type="button" onclick="refreshLinkedValue('${a.id}', true)" class="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-sky-950/60 border border-sky-700/50 active:bg-sky-800/60 text-[11px] text-sky-200">
+                <span class="font-bold">🔄 ${LINK_PROVIDERS[a.link].label}</span>
+                <span class="font-mono text-sky-300/80">${a.linkFetchedAt ? new Date(a.linkFetchedAt).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'nenačteno'}</span>
               </button>` : ''}
               <div class="flex items-center justify-between text-xs">
                 <span class="text-slate-400">Vloženo:</span>
@@ -3139,9 +3152,14 @@
                 <span class="text-slate-500">Zisk/Ztráta:</span>
                 <span class="font-mono font-bold ${diff >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${diff >= 0 ? '+' : ''}${formatCZK(diff)}</span>
               </div>
-              <button type="button" onclick="toggleT212Link('${a.id}')" class="w-full text-[10px] py-1.5 rounded-lg ${a.t212 ? 'text-slate-500 active:bg-slate-800' : 'text-sky-400/80 active:bg-sky-950'}">
-                ${a.t212 ? 'Odpojit Trading 212' : '🔗 Napojit na Trading 212'}
-              </button>
+              ${a.link ? `
+              <button type="button" onclick="setAssetLink('${a.id}', null)" class="w-full text-[10px] py-1.5 rounded-lg text-slate-500 active:bg-slate-800">Odpojit ${LINK_PROVIDERS[a.link]?.label || ''}</button>
+              ` : `
+              <div class="grid grid-cols-2 gap-1.5">
+                ${Object.entries(LINK_PROVIDERS).map(([key, p]) => `
+                  <button type="button" onclick="setAssetLink('${a.id}', '${key}')" class="py-2 rounded-lg border border-sky-800/50 text-[10px] text-sky-400/90 active:bg-sky-950">🔗 ${p.label}</button>
+                `).join('')}
+              </div>`}
             </div>
           `;
         }).join('');
@@ -3152,7 +3170,7 @@
           renderPortfolioView();
           showToast('↕️ Pořadí portfolií uloženo.');
         });
-        maybeAutoRefreshT212();
+        maybeAutoRefreshLinked();
       }
 
       // Transactions list + Od-Do period filter
