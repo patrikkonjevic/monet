@@ -1781,6 +1781,42 @@
       renderMatrix();
     }
 
+    // Pořadí dovolených: probíhající → nadcházející (nejbližší nahoře) → bez termínu → proběhlé (nejnovější nahoře)
+    function tripTodayStr() {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    function getTripPhase(t, today = tripTodayStr()) {
+      if (!t.dateFrom) return 2;                                   // bez termínu
+      if (t.dateFrom > today) return 1;                            // nadcházející
+      if (!t.dateTo || t.dateTo >= today) return 0;                // probíhá
+      return 3;                                                    // proběhlá
+    }
+
+    function getSortedTrips() {
+      const today = tripTodayStr();
+      return state.trips
+        .map((t, i) => ({ t, i, p: getTripPhase(t, today) }))
+        .sort((a, b) => {
+          if (a.p !== b.p) return a.p - b.p;
+          if (a.p === 1) return a.t.dateFrom.localeCompare(b.t.dateFrom);                      // nejbližší první
+          if (a.p === 0 || a.p === 3) return (b.t.dateTo || b.t.dateFrom).localeCompare(a.t.dateTo || a.t.dateFrom);
+          return a.i - b.i;                                                                    // bez termínu: jak byly zadány
+        })
+        .map(x => x.t);
+    }
+
+    // Dovolená, do které se má při zapnutí dovolenkového režimu zapisovat
+    function pickCurrentTrip() {
+      const today = tripTodayStr();
+      const ongoing = state.trips.filter(t => getTripPhase(t, today) === 0)
+        .sort((a, b) => b.dateFrom.localeCompare(a.dateFrom))[0];
+      if (ongoing) return ongoing;
+      return state.trips.filter(t => getTripPhase(t, today) === 1)
+        .sort((a, b) => a.dateFrom.localeCompare(b.dateFrom))[0] || null;
+    }
+
     function getActiveTrip() {
       return state.trips.find(t => t.id === state.activeTripId) || state.trips[0] || null;
     }
@@ -1813,7 +1849,7 @@
       }
 
       if (sel) {
-        sel.innerHTML = state.trips.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join('');
+        sel.innerHTML = getSortedTrips().map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join('');
         if (state.activeTripId) sel.value = state.activeTripId;
       }
       const trip = getActiveTrip();
@@ -1837,6 +1873,13 @@
         state.activeTripId = t.id;
       }
       state.vacationMode = !state.vacationMode;
+      if (state.vacationMode) {
+        const current = pickCurrentTrip();
+        if (current && current.id !== state.activeTripId) {
+          state.activeTripId = current.id;
+          showToast(`🏖️ Zapisuji do: ${current.name}`);
+        }
+      }
       state.qaCurrencyMode = state.vacationMode ? 'FOREIGN' : 'CZK';
       saveState();
       renderVacationHeader();
@@ -3476,7 +3519,8 @@
       const monthsDesc = Object.keys(state.monthsData).sort().reverse();
       const defaultYm = monthsDesc[0] || getCurrentYearMonth();
 
-      grid.innerHTML = state.trips.map((trip, tIdx) => {
+      const sortedTrips = getSortedTrips();
+      grid.innerHTML = sortedTrips.map((trip, tIdx) => {
         const items = getTripAllItems(trip.id);
         const total = items.reduce((s, it) => s + (Number(it.amount) || 0), 0);
         const isExpanded = !!state.expandedTrips[trip.id];
