@@ -120,6 +120,7 @@
       z-index: 20;
     }
   </style>
+  <style>details.chart-sec > summary::-webkit-details-marker { display: none; }</style>
 </head>
 <body class="min-h-screen flex flex-col pb-24">
 
@@ -605,6 +606,20 @@
       </form>
 
       <div id="vacationsCardsGrid" class="grid grid-cols-1 lg:grid-cols-2 gap-x-6 gap-y-0"></div>
+
+      <!-- Porovnání dovolených (dříve Graf 8) -->
+      <details data-chart-sec="vacations" class="chart-sec group bg-slate-900/90 border border-slate-800 rounded-2xl shadow-lg">
+        <summary class="list-none cursor-pointer select-none flex items-center justify-between gap-2 px-4 py-3.5">
+          <span class="text-base font-extrabold text-white">🏖️ Porovnání dovolených</span>
+          <span class="text-slate-400 text-sm transition group-open:rotate-180">▾</span>
+        </summary>
+        <div class="px-3 sm:px-5 pb-4 space-y-3">
+          <p class="text-xs text-slate-400">Celková cena výletů, nebo si naklikej jen některé kategorie (např. Doprava + Ubytování).</p>
+          <div id="chart3CategoryFilters" class="flex flex-wrap items-center gap-1.5"></div>
+          <div id="chart3TooltipBox" class="hidden bg-slate-950 border border-amber-500/60 rounded-xl p-3 text-xs font-mono shadow-xl"></div>
+          <div id="vacationChartContainer" class="bg-slate-950/90 border border-slate-800 rounded-2xl p-3 sm:p-4 space-y-2.5"></div>
+        </div>
+      </details>
     </section>
 
     <!-- VIEW 4: STANDING ORDERS / TRVALÉ PLATBY -->
@@ -649,122 +664,111 @@
     </section>
 
     <!-- VIEW 5: CHARTS / GRAFY -->
-    <section id="view-charts" class="hidden space-y-5">
-      <!-- Graf 1: Trailing 13 Months Cashflow -->
-      <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-lg space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 class="text-base font-extrabold text-white">⚖️ Graf 1: Klouzavých 13 měsíců (Příjmy vs. Běžné výdaje vs. Portfolio)</h2>
-            <p class="text-xs text-slate-400">Vybraný měsíc je úplně vpravo, před ním 12 předchozích (vlevo vidíš stejný měsíc před rokem). Klikni na měsíc pro detail.</p>
-          </div>
-          <div class="flex items-center gap-2">
-            <label class="text-xs text-slate-300 font-bold">Zobrazit do měsíce:</label>
-            <select id="chartEndMonthSelect" onchange="onChartEndMonthChange(this.value)" class="bg-slate-950 border border-emerald-500/50 rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-emerald-300"></select>
-          </div>
-        </div>
-        <div class="flex flex-wrap items-center gap-4 text-xs font-bold">
-          <span class="flex items-center gap-1.5 text-emerald-400"><span class="w-3 h-3 rounded-sm bg-emerald-500 inline-block"></span> Příjmy</span>
-          <span class="flex items-center gap-1.5 text-rose-400"><span class="w-3 h-3 rounded-sm bg-rose-500 inline-block"></span> Běžné výdaje</span>
-          <span class="flex items-center gap-1.5 text-violet-400"><span class="w-3 h-3 rounded-sm bg-violet-500 inline-block"></span> Portfolio</span>
-        </div>
-        <div id="chartTooltipBox" class="hidden bg-slate-950 border border-emerald-500/60 rounded-xl p-3 text-xs font-mono space-y-1 shadow-xl"></div>
-        <div id="practiceChartContainer" class="bg-slate-950/90 border border-slate-800 rounded-2xl p-3 sm:p-4 overflow-x-auto"></div>
-      </div>
+    <section id="view-charts" class="hidden space-y-3">
 
-      <!-- Graf 2: Sankey Diagram (Cashflow) -->
-      <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-lg space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 class="text-base font-extrabold text-white">🌊 Graf 2: Sankeyův diagram (Tok peněz)</h2>
-            <p class="text-xs text-slate-400">Vizualizace toku peněz z příjmů přes rozpočet do výdajů, Portfolia a zůstatku. Klikni na pruh pro detail.</p>
-          </div>
-          <div id="chart8PeriodFilters" class="flex flex-wrap items-center gap-1"></div>
-        </div>
-        <div id="chart8TooltipBox" class="hidden bg-slate-950 border border-cyan-500/60 rounded-xl p-3 text-xs font-mono shadow-xl"></div>
-        <div id="sankeyChartContainer" class="bg-slate-950/90 border border-slate-800 rounded-2xl p-3 sm:p-4 overflow-x-auto"></div>
-      </div>
+      <!-- A: PŘEHLED OBDOBÍ (Sankey + struktura výdajů + míra úspor) -->
+      <details data-chart-sec="overview" open class="chart-sec group bg-slate-900/90 border border-slate-800 rounded-2xl shadow-lg">
+        <summary class="list-none cursor-pointer select-none flex items-center justify-between gap-2 px-4 py-3.5">
+          <span class="text-base font-extrabold text-white">📊 Přehled období</span>
+          <span class="text-slate-400 text-sm transition group-open:rotate-180">▾</span>
+        </summary>
+        <div class="px-3 sm:px-5 pb-4 space-y-4">
+          <div id="overviewPeriodBar" class="space-y-2"></div>
+          <div id="chart4SummaryBar" class="grid grid-cols-2 gap-2"></div>
 
-      <!-- Graf 3: Year-over-Year Monthly Comparison -->
-      <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-lg space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 class="text-base font-extrabold text-white">📅 Graf 3: Meziroční srovnání (Rok vs. Rok)</h2>
-            <p class="text-xs text-slate-400">Porovnání stejných kalendářních měsíců (Leden–Prosinec) napříč roky. Klikni na měsíc pro meziroční rozdíl.</p>
+          <div class="space-y-2">
+            <h3 class="text-sm font-extrabold text-slate-200">🌊 Tok peněz</h3>
+            <div id="chart8TooltipBox" class="hidden bg-slate-950 border border-cyan-500/60 rounded-xl p-3 text-xs font-mono shadow-xl"></div>
+            <div id="sankeyChartContainer" class="bg-slate-950/90 border border-slate-800 rounded-2xl p-3 sm:p-4 overflow-x-auto"></div>
           </div>
-          <div id="chart6MetricBtns" class="flex items-center gap-1"></div>
-        </div>
-        <div id="chart6Legend" class="flex flex-wrap items-center gap-4 text-xs font-bold"></div>
-        <div id="chart6TooltipBox" class="hidden bg-slate-950 border border-amber-500/60 rounded-xl p-3 text-xs font-mono shadow-xl"></div>
-        <div id="yoyChartContainer" class="bg-slate-950/90 border border-slate-800 rounded-2xl p-3 sm:p-4 overflow-x-auto"></div>
-      </div>
 
-      <!-- Graf 4: Expense Structure & Savings Rate -->
-      <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-lg space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 class="text-base font-extrabold text-white">🍩 Graf 4: Kam mizí peníze & míra úspor</h2>
-            <p class="text-xs text-slate-400">Podíl jednotlivých kategorií na běžných výdajích a měsíční průměr. Klikni na kategorii pro detail.</p>
+          <div class="space-y-2">
+            <h3 class="text-sm font-extrabold text-slate-200">🍩 Kam mizí peníze</h3>
+            <div id="chart4TooltipBox" class="hidden bg-slate-950 border border-cyan-500/60 rounded-xl p-3 text-xs font-mono shadow-xl"></div>
+            <div id="expenseStructureChartContainer" class="bg-slate-950/90 border border-slate-800 rounded-2xl p-3 sm:p-4 space-y-2.5"></div>
           </div>
-          <div id="chart4PeriodFilters" class="flex flex-wrap items-center gap-1"></div>
+          <div id="chart8PeriodFilters" class="hidden"></div>
+          <div id="chart4PeriodFilters" class="hidden"></div>
         </div>
-        <div id="chart4SummaryBar" class="grid grid-cols-2 sm:grid-cols-3 gap-2"></div>
-        <div id="chart4TooltipBox" class="hidden bg-slate-950 border border-cyan-500/60 rounded-xl p-3 text-xs font-mono shadow-xl"></div>
-        <div id="expenseStructureChartContainer" class="bg-slate-950/90 border border-slate-800 rounded-2xl p-3 sm:p-4 space-y-2.5"></div>
-      </div>
+      </details>
 
-      <!-- Graf 5: Single Category Trend over Time with Average Line -->
-      <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-lg space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 class="text-base font-extrabold text-white">📉 Graf 5: Vývoj vybrané kategorie v čase</h2>
-            <p class="text-xs text-slate-400">Sleduj trend jedné kategorie po měsících včetně přerušované čáry průměru (Ø). Klikni na sloupec pro detail položek.</p>
-          </div>
-          <div class="flex items-center gap-2">
-            <label class="text-xs text-slate-300 font-bold">Kategorie:</label>
-            <select id="chart5CategorySelect" onchange="onChart5CategoryChange(this.value)" class="bg-slate-950 border border-cyan-500/50 rounded-xl px-3 py-1.5 text-xs font-bold text-cyan-300"></select>
-          </div>
-        </div>
-        <div id="chart5SummaryBar" class="grid grid-cols-3 gap-2"></div>
-        <div id="chart5TooltipBox" class="hidden bg-slate-950 border border-cyan-500/60 rounded-xl p-3 text-xs font-mono shadow-xl"></div>
-        <div id="categoryTrendChartContainer" class="bg-slate-950/90 border border-slate-800 rounded-2xl p-3 sm:p-4 overflow-x-auto"></div>
-      </div>
+      <!-- B: VÝVOJ V ČASE (13 měsíců / vybraná kategorie) -->
+      <details data-chart-sec="trend" open class="chart-sec group bg-slate-900/90 border border-slate-800 rounded-2xl shadow-lg">
+        <summary class="list-none cursor-pointer select-none flex items-center justify-between gap-2 px-4 py-3.5">
+          <span class="text-base font-extrabold text-white">📈 Vývoj v čase</span>
+          <span class="text-slate-400 text-sm transition group-open:rotate-180">▾</span>
+        </summary>
+        <div class="px-3 sm:px-5 pb-4 space-y-3">
+          <label class="block text-[11px] text-slate-400 space-y-1">
+            <span>Co zobrazit</span>
+            <select id="trendViewSelect" onchange="onTrendViewChange(this.value)" class="w-full bg-slate-950 border border-cyan-500/50 rounded-xl px-3 py-2.5 text-sm font-bold text-cyan-300"></select>
+          </label>
 
-      <!-- Graf 6: Cumulative Portfolio Growth -->
-      <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-lg space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 class="text-base font-extrabold text-white">🚀 Graf 6: Kumulativní růst vkladů do Portfolia</h2>
-            <p class="text-xs text-slate-400">Jak v čase rostla celková suma peněz vložených do Portfolia. Klikni na sloupec pro detail.</p>
+          <div id="trendOverviewPanel" class="space-y-3">
+            <label class="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+              <span>Posledních 13 měsíců do:</span>
+              <select id="chartEndMonthSelect" onchange="onChartEndMonthChange(this.value)" class="bg-slate-950 border border-emerald-500/50 rounded-xl px-3 py-2 text-sm font-mono font-bold text-emerald-300"></select>
+            </label>
+            <div class="flex flex-wrap items-center gap-3 text-xs font-bold">
+              <span class="flex items-center gap-1.5 text-emerald-400"><span class="w-3 h-3 rounded-sm bg-emerald-500 inline-block"></span> Příjmy</span>
+              <span class="flex items-center gap-1.5 text-rose-400"><span class="w-3 h-3 rounded-sm bg-rose-500 inline-block"></span> Běžné výdaje</span>
+              <span class="flex items-center gap-1.5 text-violet-400"><span class="w-3 h-3 rounded-sm bg-violet-500 inline-block"></span> Portfolio</span>
+            </div>
+            <div id="chartTooltipBox" class="hidden bg-slate-950 border border-emerald-500/60 rounded-xl p-3 text-xs font-mono space-y-1 shadow-xl"></div>
+            <div id="practiceChartContainer" class="bg-slate-950/90 border border-slate-800 rounded-2xl p-3 sm:p-4 overflow-x-auto"></div>
+          </div>
+
+          <div id="trendCategoryPanel" class="hidden space-y-3">
+            <div id="chart5SummaryBar" class="grid grid-cols-3 gap-2"></div>
+            <div id="chart5TooltipBox" class="hidden bg-slate-950 border border-cyan-500/60 rounded-xl p-3 text-xs font-mono shadow-xl"></div>
+            <div id="categoryTrendChartContainer" class="bg-slate-950/90 border border-slate-800 rounded-2xl p-3 sm:p-4 overflow-x-auto"></div>
+            <select id="chart5CategorySelect" class="hidden"></select>
           </div>
         </div>
-        <div id="chart2SummaryBar" class="grid grid-cols-3 gap-2"></div>
-        <div id="chart2TooltipBox" class="hidden bg-slate-950 border border-violet-500/60 rounded-xl p-3 text-xs font-mono shadow-xl"></div>
-        <div id="cumulativeChartContainer" class="bg-slate-950/90 border border-slate-800 rounded-2xl p-3 sm:p-4 overflow-x-auto"></div>
-      </div>
+      </details>
 
-      <!-- Graf 7: Portfolio Allocation & Invested vs Market Value -->
-      <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-lg space-y-4">
-        <div>
-          <h2 class="text-base font-extrabold text-white">💼 Graf 7: Složení Portfolia (Vloženo vs. Tržní hodnota)</h2>
-          <p class="text-xs text-slate-400">Rozložení majetku podle aktiv a srovnání celkových vkladů vůči aktuální tržní hodnotě. Klikni na aktivum pro detail.</p>
+      <!-- C: MEZIROČNĚ -->
+      <details data-chart-sec="yoy" class="chart-sec group bg-slate-900/90 border border-slate-800 rounded-2xl shadow-lg">
+        <summary class="list-none cursor-pointer select-none flex items-center justify-between gap-2 px-4 py-3.5">
+          <span class="text-base font-extrabold text-white">📅 Meziročně</span>
+          <span class="text-slate-400 text-sm transition group-open:rotate-180">▾</span>
+        </summary>
+        <div class="px-3 sm:px-5 pb-4 space-y-3">
+          <p class="text-xs text-slate-400">Stejné měsíce napříč roky. Klepni na měsíc pro meziroční rozdíl.</p>
+          <div id="chart6MetricBtns" class="flex flex-wrap items-center gap-1"></div>
+          <div id="chart6Legend" class="flex flex-wrap items-center gap-3 text-xs font-bold"></div>
+          <div id="chart6TooltipBox" class="hidden bg-slate-950 border border-amber-500/60 rounded-xl p-3 text-xs font-mono shadow-xl"></div>
+          <div id="yoyChartContainer" class="bg-slate-950/90 border border-slate-800 rounded-2xl p-3 sm:p-4 overflow-x-auto"></div>
         </div>
-        <div id="portfolioAllocBar" class="space-y-2"></div>
-        <div id="chart7TooltipBox" class="hidden bg-slate-950 border border-violet-500/60 rounded-xl p-3 text-xs font-mono shadow-xl"></div>
-        <div id="portfolioChartContainer" class="bg-slate-950/90 border border-slate-800 rounded-2xl p-3 sm:p-4 space-y-3"></div>
-      </div>
+      </details>
 
-      <!-- Graf 8: Vacations Price Comparison by Category -->
-      <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-lg space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 class="text-base font-extrabold text-white">🏖️ Graf 8: Porovnání cen dovolených</h2>
-            <p class="text-xs text-slate-400">Porovnej celkovou cenu výletů nebo si naklikej konkrétní kategorie (např. jen Doprava + Ubytování).</p>
+      <!-- D: MAJETEK -->
+      <details data-chart-sec="wealth" class="chart-sec group bg-slate-900/90 border border-slate-800 rounded-2xl shadow-lg">
+        <summary class="list-none cursor-pointer select-none flex items-center justify-between gap-2 px-4 py-3.5">
+          <span class="text-base font-extrabold text-white">💼 Majetek</span>
+          <span class="text-slate-400 text-sm transition group-open:rotate-180">▾</span>
+        </summary>
+        <div class="px-3 sm:px-5 pb-4 space-y-3">
+          <div id="wealthTabs" class="grid grid-cols-3 gap-1.5"></div>
+
+          <div id="wealthPanel-history" class="space-y-3">
+            <div id="netWorthSummaryBar" class="grid grid-cols-3 gap-2"></div>
+            <div id="netWorthChartContainer" class="bg-slate-950/90 border border-slate-800 rounded-2xl p-3 sm:p-4 space-y-2"></div>
+          </div>
+
+          <div id="wealthPanel-alloc" class="hidden space-y-3">
+            <div id="portfolioAllocBar" class="space-y-2"></div>
+            <div id="chart7TooltipBox" class="hidden bg-slate-950 border border-violet-500/60 rounded-xl p-3 text-xs font-mono shadow-xl"></div>
+            <div id="portfolioChartContainer" class="bg-slate-950/90 border border-slate-800 rounded-2xl p-3 sm:p-4 space-y-3"></div>
+          </div>
+
+          <div id="wealthPanel-deposits" class="hidden space-y-3">
+            <div id="chart2SummaryBar" class="grid grid-cols-3 gap-2"></div>
+            <div id="chart2TooltipBox" class="hidden bg-slate-950 border border-violet-500/60 rounded-xl p-3 text-xs font-mono shadow-xl"></div>
+            <div id="cumulativeChartContainer" class="bg-slate-950/90 border border-slate-800 rounded-2xl p-3 sm:p-4 overflow-x-auto"></div>
           </div>
         </div>
-        <div id="chart3CategoryFilters" class="flex flex-wrap items-center gap-1.5"></div>
-        <div id="chart3TooltipBox" class="hidden bg-slate-950 border border-amber-500/60 rounded-xl p-3 text-xs font-mono shadow-xl"></div>
-        <div id="vacationChartContainer" class="bg-slate-950/90 border border-slate-800 rounded-2xl p-3 sm:p-4 space-y-2.5"></div>
-      </div>
+      </details>
     </section>
 
   </main>
@@ -1177,6 +1181,7 @@
       if (!Array.isArray(state.standingOrders)) state.standingOrders = [];
       if (!Array.isArray(state.trips)) state.trips = [];
       if (!Array.isArray(state.customCategories)) state.customCategories = [];
+      if (!state.netWorthSnapshots || typeof state.netWorthSnapshots !== 'object' || Array.isArray(state.netWorthSnapshots)) state.netWorthSnapshots = {};
       if (!state.standingAppliedMonths || typeof state.standingAppliedMonths !== 'object' || Array.isArray(state.standingAppliedMonths)) state.standingAppliedMonths = {};
       if (!state.quickTags || typeof state.quickTags !== 'object') {
         state.quickTags = JSON.parse(JSON.stringify(DEFAULT_QUICK_TAGS));
@@ -1315,6 +1320,7 @@
         activeTripId: state.activeTripId,
         standingAppliedMonths: state.standingAppliedMonths || {},
         migratedT212Name: !!state.migratedT212Name,
+        netWorthSnapshots: state.netWorthSnapshots || {},
         lastModified: state.lastModified || Date.now()
       };
     }
@@ -1334,6 +1340,7 @@
 
     function saveState(skipCloud = false) {
       state.lastModified = Date.now();
+      try { updateNetWorthSnapshot(); } catch (e) { console.warn('Snímek majetku:', e); }
       try {
         localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(getSerializablePayload()));
       } catch (err) {
@@ -3510,6 +3517,8 @@
     function renderVacationsView() {
       const grid = document.getElementById('vacationsCardsGrid');
       if (!grid) return;
+      initChartSections();
+      setTimeout(renderChart3Vacations, 0);
 
       if (state.trips.length === 0) {
         grid.innerHTML = '<div class="col-span-full text-center py-10 text-sm text-slate-500">Zatím nemáš žádné dovolené. Vytvoř první výše.</div>';
@@ -4185,6 +4194,8 @@
         `;
       }
 
+      if (c1Box) requestAnimationFrame(() => { c1Box.scrollLeft = c1Box.scrollWidth; });
+
       // --- CHART 2: CUMULATIVE PORTFOLIO GROWTH ---
       const c2Box = document.getElementById('cumulativeChartContainer');
       const c2SumBox = document.getElementById('chart2SummaryBar');
@@ -4261,12 +4272,266 @@
         `;
       }
 
-      renderChart3Vacations();
+      initChartSections();
+      renderOverviewPeriodBar();
       renderChart4ExpenseStructure();
+      renderTrendSelector();
       renderChart5CategoryTrend();
       renderChart6YoY();
       renderChart7PortfolioAlloc();
       renderChart8Sankey();
+      renderWealthTabs();
+      renderNetWorthHistory();
+      scrollChartsToLatest();
+    }
+
+    // Grafy s posouváním do strany začínají u nejnovějšího měsíce (vpravo)
+    function scrollChartsToLatest() {
+      requestAnimationFrame(() => {
+        ['practiceChartContainer', 'categoryTrendChartContainer', 'cumulativeChartContainer'].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) el.scrollLeft = el.scrollWidth;
+        });
+      });
+    }
+
+    // =========================================================================
+    // GRAFY: společné období, sekce, přepínače a historie majetku
+    // =========================================================================
+    const CHART_SECTIONS_KEY = 'monet_chart_sections_v1';
+
+    function getOverviewPeriod() {
+      const all = Object.keys(state.monthsData).sort();
+      const todayYm = getCurrentYearMonth();
+      const defMonth = all.includes(todayYm) ? todayYm : (all[all.length - 1] || todayYm);
+      let p = state.overviewPeriod && typeof state.overviewPeriod === 'object' ? state.overviewPeriod : null;
+      if (!p || !['MONTH', 'YEAR', 'LAST12', 'ALL'].includes(p.mode)) p = { mode: 'MONTH', value: defMonth };
+      if (p.mode === 'MONTH' && !all.includes(p.value)) p = { mode: 'MONTH', value: defMonth };
+      if (p.mode === 'YEAR' && !all.some(ym => ym.startsWith(p.value + '-'))) p = { mode: 'YEAR', value: defMonth.slice(0, 4) };
+      state.overviewPeriod = p;
+      return p;
+    }
+
+    function getOverviewMonths() {
+      const all = Object.keys(state.monthsData).sort();
+      const p = getOverviewPeriod();
+      if (p.mode === 'MONTH') return all.filter(ym => ym === p.value);
+      if (p.mode === 'YEAR') return all.filter(ym => ym.startsWith(p.value + '-'));
+      if (p.mode === 'LAST12') {
+        const end = getCurrentYearMonth();
+        return all.filter(ym => ym <= end).slice(-12);
+      }
+      return all;
+    }
+
+    function setOverviewMode(mode) {
+      const all = Object.keys(state.monthsData).sort();
+      const cur = getOverviewPeriod();
+      const refYm = cur.mode === 'MONTH' ? cur.value : (all.includes(getCurrentYearMonth()) ? getCurrentYearMonth() : all[all.length - 1]);
+      if (mode === 'MONTH') state.overviewPeriod = { mode, value: cur.mode === 'YEAR' ? (all.filter(ym => ym.startsWith(cur.value + '-')).pop() || refYm) : refYm };
+      else if (mode === 'YEAR') state.overviewPeriod = { mode, value: (cur.mode === 'MONTH' ? cur.value : refYm || '').slice(0, 4) };
+      else state.overviewPeriod = { mode };
+      renderOverviewSection();
+    }
+
+    function setOverviewValue(val) {
+      const cur = getOverviewPeriod();
+      state.overviewPeriod = { mode: cur.mode, value: val };
+      renderOverviewSection();
+    }
+
+    function stepOverview(dir) {
+      const all = Object.keys(state.monthsData).sort();
+      const cur = getOverviewPeriod();
+      if (cur.mode === 'MONTH') {
+        const i = all.indexOf(cur.value) + dir;
+        if (i >= 0 && i < all.length) setOverviewValue(all[i]);
+      } else if (cur.mode === 'YEAR') {
+        const years = Array.from(new Set(all.map(ym => ym.slice(0, 4)))).sort();
+        const i = years.indexOf(cur.value) + dir;
+        if (i >= 0 && i < years.length) setOverviewValue(years[i]);
+      }
+    }
+
+    function formatMonthLong(ym) {
+      const [y, m] = ym.split('-').map(Number);
+      const name = new Date(y, m - 1, 1).toLocaleDateString('cs-CZ', { month: 'long' });
+      return `${name.charAt(0).toUpperCase() + name.slice(1)} ${y}`;
+    }
+
+    function renderOverviewPeriodBar() {
+      const box = document.getElementById('overviewPeriodBar');
+      if (!box) return;
+      const all = Object.keys(state.monthsData).sort();
+      const p = getOverviewPeriod();
+      const modes = [['MONTH', 'Měsíc'], ['YEAR', 'Rok'], ['LAST12', '12 měsíců'], ['ALL', 'Vše']];
+      let picker = '';
+      if (p.mode === 'MONTH' || p.mode === 'YEAR') {
+        const opts = p.mode === 'MONTH'
+          ? [...all].reverse().map(ym => `<option value="${ym}" ${ym === p.value ? 'selected' : ''}>${formatMonthLong(ym)}</option>`)
+          : Array.from(new Set(all.map(ym => ym.slice(0, 4)))).sort().reverse().map(y => `<option value="${y}" ${y === p.value ? 'selected' : ''}>${y}</option>`);
+        picker = `
+          <div class="flex items-center gap-1.5">
+            <button type="button" onclick="stepOverview(-1)" class="w-11 h-11 shrink-0 rounded-xl bg-slate-800 active:bg-slate-700 text-white text-lg font-bold">‹</button>
+            <select onchange="setOverviewValue(this.value)" class="flex-1 min-w-0 h-11 bg-slate-950 border border-cyan-500/50 rounded-xl px-3 text-sm font-bold text-cyan-200 text-center">${opts.join('')}</select>
+            <button type="button" onclick="stepOverview(1)" class="w-11 h-11 shrink-0 rounded-xl bg-slate-800 active:bg-slate-700 text-white text-lg font-bold">›</button>
+          </div>`;
+      }
+      box.innerHTML = `
+        <div class="grid grid-cols-4 gap-1 p-1 rounded-xl bg-slate-950 border border-slate-800">
+          ${modes.map(([id, label]) => `
+            <button type="button" onclick="setOverviewMode('${id}')"
+              class="py-2 rounded-lg text-xs font-bold ${p.mode === id ? 'bg-cyan-500 text-slate-950' : 'text-slate-400 active:bg-slate-800'}">${label}</button>`).join('')}
+        </div>
+        ${picker}`;
+    }
+
+    function renderOverviewSection() {
+      hideChartTooltip('chart4TooltipBox');
+      hideChartTooltip('chart8TooltipBox');
+      renderOverviewPeriodBar();
+      renderChart4ExpenseStructure();
+      renderChart8Sankey();
+    }
+
+    // --- Vývoj v čase: přehled 13 měsíců nebo jedna kategorie ---
+    function renderTrendSelector() {
+      const sel = document.getElementById('trendViewSelect');
+      if (!sel) return;
+      const view = state.trendView && (state.trendView === 'OVERVIEW' || ALL_CATEGORIES.includes(state.trendView)) ? state.trendView : 'OVERVIEW';
+      state.trendView = view;
+      sel.innerHTML = `<option value="OVERVIEW" ${view === 'OVERVIEW' ? 'selected' : ''}>⚖️ Příjmy vs. výdaje vs. portfolio</option>
+        <optgroup label="Jedna kategorie">
+          ${ALL_CATEGORIES.map(c => `<option value="${escapeHtml(c)}" ${c === view ? 'selected' : ''}>${CATEGORY_ICONS[c] || '📌'} ${escapeHtml(c)}</option>`).join('')}
+        </optgroup>`;
+      document.getElementById('trendOverviewPanel')?.classList.toggle('hidden', view !== 'OVERVIEW');
+      document.getElementById('trendCategoryPanel')?.classList.toggle('hidden', view === 'OVERVIEW');
+      if (view !== 'OVERVIEW') state.chart5Category = view;
+    }
+
+    function onTrendViewChange(val) {
+      state.trendView = val;
+      hideChartTooltip('chart5TooltipBox');
+      hideChartTooltip('chartTooltipBox');
+      renderTrendSelector();
+      if (val !== 'OVERVIEW') renderChart5CategoryTrend();
+      scrollChartsToLatest();
+    }
+
+    // --- Majetek: záložky ---
+    function setWealthTab(tab) {
+      state.wealthTab = tab;
+      renderWealthTabs();
+    }
+
+    function renderWealthTabs() {
+      const box = document.getElementById('wealthTabs');
+      if (!box) return;
+      const tabs = [['history', '📈 V čase'], ['alloc', '🥧 Složení'], ['deposits', '🚀 Vklady']];
+      const cur = tabs.some(t => t[0] === state.wealthTab) ? state.wealthTab : 'history';
+      box.innerHTML = tabs.map(([id, label]) => `
+        <button type="button" onclick="setWealthTab('${id}')"
+          class="py-2.5 rounded-xl text-xs font-bold border ${cur === id ? 'bg-violet-600 border-violet-500 text-white' : 'bg-slate-950 border-slate-800 text-slate-400 active:bg-slate-800'}">${label}</button>`).join('');
+      tabs.forEach(([id]) => document.getElementById(`wealthPanel-${id}`)?.classList.toggle('hidden', id !== cur));
+      scrollChartsToLatest();
+    }
+
+    // --- Historie majetku: měsíční snímky (poslední stav v měsíci) ---
+    function updateNetWorthSnapshot() {
+      if (!Array.isArray(state.assetClasses)) return;
+      const ym = getCurrentYearMonth();
+      const { investedByAsset, totalInvested, totalMarket } = computePortfolioSummary();
+      const by = {};
+      state.assetClasses.forEach(a => {
+        const inv = Math.round(investedByAsset[a.name] || 0);
+        const mv = Math.round(isValueEqualsInvested(a) ? inv : ((a.marketValue !== null && a.marketValue !== undefined) ? Number(a.marketValue) : inv));
+        by[a.name] = { inv, mv };
+      });
+      if (!state.netWorthSnapshots || typeof state.netWorthSnapshots !== 'object') state.netWorthSnapshots = {};
+      const prev = state.netWorthSnapshots[ym];
+      const next = { inv: Math.round(totalInvested), mv: Math.round(totalMarket), by };
+      if (prev && prev.inv === next.inv && prev.mv === next.mv && JSON.stringify(prev.by) === JSON.stringify(next.by)) return;
+      state.netWorthSnapshots[ym] = { ...next, ts: Date.now() };
+    }
+
+    function renderNetWorthHistory() {
+      const box = document.getElementById('netWorthChartContainer');
+      const sumBox = document.getElementById('netWorthSummaryBar');
+      if (!box) return;
+      const all = Object.keys(state.monthsData).sort();
+      const nowYm = getCurrentYearMonth();
+      const live = computePortfolioSummary();
+      const snaps = state.netWorthSnapshots || {};
+
+      // Vloženo kumulativně z transakcí (zpětně za celou historii), tržní hodnota jen ze snímků
+      let running = 0;
+      const rows = all.filter(ym => ym <= nowYm).map(ym => {
+        running += getCellSum(ym, 'Finance');
+        const snap = ym === nowYm ? { mv: Math.round(live.totalMarket) } : snaps[ym];
+        return { ym, inv: Math.round(running), mv: snap ? snap.mv : null };
+      }).reverse();
+      const totalRows = rows.length;
+      if (!state.nwShowAll) rows.splice(12);
+
+      const profit = live.totalMarket - live.totalInvested;
+      if (sumBox) {
+        sumBox.innerHTML = `
+          <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-2.5">
+            <div class="text-[10px] uppercase font-bold text-slate-400">Hodnota</div>
+            <div class="text-sm font-mono font-extrabold text-cyan-300">${formatCZK(live.totalMarket)}</div>
+          </div>
+          <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-2.5">
+            <div class="text-[10px] uppercase font-bold text-slate-400">Vloženo</div>
+            <div class="text-sm font-mono font-extrabold text-violet-300">${formatCZK(live.totalInvested)}</div>
+          </div>
+          <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-2.5">
+            <div class="text-[10px] uppercase font-bold text-slate-400">Zisk</div>
+            <div class="text-sm font-mono font-extrabold ${profit >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${profit >= 0 ? '+' : ''}${formatCZK(profit)}</div>
+          </div>`;
+      }
+      if (rows.length === 0) {
+        box.innerHTML = '<div class="text-center py-6 text-xs text-slate-500">Zatím žádná data.</div>';
+        return;
+      }
+      const max = Math.max(1, ...rows.map(r => Math.max(r.inv, r.mv || 0)));
+      const snapCount = rows.filter(r => r.mv !== null).length;
+      box.innerHTML = `
+        <div class="flex flex-wrap items-center gap-3 text-[11px] font-bold pb-1">
+          <span class="flex items-center gap-1.5 text-violet-300"><span class="w-3 h-2 rounded-sm bg-violet-500 inline-block"></span> Vloženo</span>
+          <span class="flex items-center gap-1.5 text-cyan-300"><span class="w-3 h-2 rounded-sm bg-cyan-400 inline-block"></span> Tržní hodnota</span>
+        </div>
+        ${rows.map(r => {
+          const d = r.mv !== null ? r.mv - r.inv : null;
+          return `
+          <div class="space-y-1">
+            <div class="flex items-center justify-between text-[11px]">
+              <span class="font-mono font-bold ${r.ym === nowYm ? 'text-cyan-300' : 'text-slate-300'}">${formatMonthLabel(r.ym)}${r.ym === nowYm ? ' • teď' : ''}</span>
+              <span class="font-mono text-slate-400">${r.mv !== null ? `<b class="text-white">${formatCZK(r.mv)}</b> <span class="${d >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${d >= 0 ? '+' : ''}${formatCZK(d)}</span>` : `vloženo <b class="text-violet-300">${formatCZK(r.inv)}</b>`}</span>
+            </div>
+            <div class="h-1.5 rounded-full bg-slate-900 overflow-hidden"><div class="h-full rounded-full bg-violet-500" style="width:${Math.round(r.inv / max * 100)}%"></div></div>
+            ${r.mv !== null ? `<div class="h-1.5 rounded-full bg-slate-900 overflow-hidden"><div class="h-full rounded-full bg-cyan-400" style="width:${Math.round(Math.max(0, r.mv) / max * 100)}%"></div></div>` : ''}
+          </div>`;
+        }).join('')}
+        ${totalRows > 12 ? `<button type="button" onclick="state.nwShowAll=!state.nwShowAll;renderNetWorthHistory()" class="w-full py-2.5 rounded-xl bg-slate-900 active:bg-slate-800 text-xs font-bold text-slate-300">${state.nwShowAll ? 'Zobrazit méně' : `Zobrazit vše (${totalRows} měsíců)`}</button>` : ''}
+        ${snapCount <= 1 ? '<p class="text-[11px] text-slate-500 pt-1">Tržní hodnotu si appka ukládá od teď každý měsíc. Starší měsíce ukazují jen vložené peníze.</p>' : ''}`;
+    }
+
+    // --- Rozbalené sekce si pamatuje každé zařízení zvlášť ---
+    function initChartSections() {
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem(CHART_SECTIONS_KEY) || 'null'); } catch {}
+      document.querySelectorAll('details.chart-sec').forEach(d => {
+        if (d.dataset.bound) return;
+        d.dataset.bound = '1';
+        const key = d.dataset.chartSec;
+        if (saved && key in saved) d.open = !!saved[key];
+        d.addEventListener('toggle', () => {
+          let cur = {};
+          try { cur = JSON.parse(localStorage.getItem(CHART_SECTIONS_KEY) || '{}') || {}; } catch {}
+          cur[key] = d.open;
+          try { localStorage.setItem(CHART_SECTIONS_KEY, JSON.stringify(cur)); } catch {}
+        });
+      });
     }
 
     // --- CHART 3: VACATIONS COMPARISON ---
@@ -4407,10 +4672,7 @@
         </button>
       `).join('');
 
-      let targetMonths = allMonthsAsc;
-      if (state.chart4Period === 'CURR') targetMonths = allMonthsAsc.slice(-1);
-      else if (state.chart4Period === 'LAST12') targetMonths = allMonthsAsc.slice(-12);
-      else if (state.chart4Period !== 'ALL') targetMonths = allMonthsAsc.filter(ym => ym.startsWith(state.chart4Period + '-'));
+      let targetMonths = getOverviewMonths();
 
       const cnt = Math.max(1, targetMonths.length);
       let totInc = 0, totExp = 0, totFin = 0;
@@ -4423,18 +4685,27 @@
       const savingsRate = totInc > 0 ? ((totInc - totExp) / totInc) * 100 : 0;
       const investRate = totInc > 0 ? (totFin / totInc) * 100 : 0;
 
+      const multi = targetMonths.length > 1;
       sumBox.innerHTML = `
+        <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-2.5">
+          <div class="text-[10px] uppercase font-bold text-slate-400">Příjmy</div>
+          <div class="text-sm sm:text-base font-mono font-extrabold text-emerald-400">${formatCZK(totInc)}</div>
+          ${multi ? `<div class="text-[10px] text-slate-500 font-mono">Ø ${formatCZK(totInc / cnt)} / m</div>` : ''}
+        </div>
+        <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-2.5">
+          <div class="text-[10px] uppercase font-bold text-slate-400">Běžné výdaje</div>
+          <div class="text-sm sm:text-base font-mono font-extrabold text-rose-400">${formatCZK(totExp)}</div>
+          ${multi ? `<div class="text-[10px] text-slate-500 font-mono">Ø ${formatCZK(totExp / cnt)} / m</div>` : ''}
+        </div>
         <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-2.5">
           <div class="text-[10px] uppercase font-bold text-slate-400">Míra úspor</div>
           <div class="text-sm sm:text-base font-mono font-extrabold ${savingsRate >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${savingsRate.toFixed(1)} %</div>
+          <div class="text-[10px] text-slate-500 font-mono">${formatCZK(totInc - totExp)}</div>
         </div>
         <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-2.5">
-          <div class="text-[10px] uppercase font-bold text-slate-400">Míra investic (Portfolio)</div>
-          <div class="text-sm sm:text-base font-mono font-extrabold text-violet-300">${investRate.toFixed(1)} %</div>
-        </div>
-        <div class="col-span-2 sm:col-span-1 bg-slate-950/90 border border-slate-800 rounded-xl p-2.5">
-          <div class="text-[10px] uppercase font-bold text-slate-400">Ø Běžné výdaje / m</div>
-          <div class="text-sm sm:text-base font-mono font-extrabold text-rose-400">${formatCZK(totExp / cnt)}</div>
+          <div class="text-[10px] uppercase font-bold text-slate-400">Do portfolia</div>
+          <div class="text-sm sm:text-base font-mono font-extrabold text-violet-300">${formatCZK(totFin)}</div>
+          <div class="text-[10px] text-slate-500 font-mono">${investRate.toFixed(1)} % příjmů</div>
         </div>
       `;
 
@@ -4458,7 +4729,7 @@
           class="w-full text-left group">
           <div class="flex items-center justify-between text-xs mb-1">
             <span class="font-bold text-slate-200 group-hover:text-cyan-300">${CATEGORY_ICONS[r.cat] || '📌'} ${escapeHtml(r.cat)} <span class="text-slate-400 font-mono">(${r.pctExp.toFixed(1)} %)</span></span>
-            <span class="font-mono font-extrabold text-white">${formatCZK(r.sum)} <span class="text-[10px] text-slate-400 font-normal">(Ø ${formatNumberShort(r.avg)})</span></span>
+            <span class="font-mono font-extrabold text-white">${formatCZK(r.sum)} ${cnt > 1 ? `<span class="text-[10px] text-slate-400 font-normal">(Ø ${formatNumberShort(r.avg)})</span>` : ''}</span>
           </div>
           <div class="h-2.5 rounded-full bg-slate-900 border border-slate-800 overflow-hidden">
             <div class="h-full rounded-full bg-gradient-to-r from-indigo-500 to-cyan-400" style="width: ${Math.min(100, Math.round(r.pctExp))}%"></div>
@@ -4585,7 +4856,11 @@
         const curr = vals[vals.length - 1].val;
         const diff = curr - prev;
         const pct = prev > 0 ? (diff / prev) * 100 : 0;
-        diffHtml = `<div class="text-[11px] mt-1">Meziroční změna: <b class="${diff >= 0 ? 'text-amber-300' : 'text-emerald-400'}">${diff >= 0 ? '+' : ''}${formatCZK(diff)} (${pct >= 0 ? '+' : ''}${pct.toFixed(1)} %)</b></div>`;
+        // U výdajů je růst špatně, u příjmů a investic naopak dobře
+        const growthIsGood = state.chart6Metric === 'income' || state.chart6Metric === 'finance';
+        const good = diff === 0 ? null : (growthIsGood ? diff > 0 : diff < 0);
+        const diffCls = good === null ? 'text-slate-300' : (good ? 'text-emerald-400' : (growthIsGood ? 'text-rose-400' : 'text-amber-300'));
+        diffHtml = `<div class="text-[11px] mt-1">Meziroční změna: <b class="${diffCls}">${diff >= 0 ? '+' : ''}${formatCZK(diff)} (${pct >= 0 ? '+' : ''}${pct.toFixed(1)} %)</b></div>`;
       }
 
       box.innerHTML = `
@@ -4788,10 +5063,7 @@
         </button>
       `).join('');
 
-      let targetMonths = allMonthsAsc;
-      if (state.chart8Period === 'CURR') targetMonths = allMonthsAsc.slice(-1);
-      else if (state.chart8Period === 'LAST12') targetMonths = allMonthsAsc.slice(-12);
-      else if (state.chart8Period !== 'ALL') targetMonths = allMonthsAsc.filter(ym => ym.startsWith(state.chart8Period + '-'));
+      let targetMonths = getOverviewMonths();
 
       if (targetMonths.length === 0) {
         chartBox.innerHTML = '<div class="text-center py-6 text-xs text-slate-500">Pro toto období nejsou data.</div>';
@@ -4831,10 +5103,12 @@
         return;
       }
 
-      const svgW = 760, rightGap = 10, leftGap = 14, padTop = 34, padBottom = 20, minRowH = 26;
+      // Na telefonu užší rozvržení, aby se diagram vešel bez posouvání do strany
+      const compact = Math.min(window.innerWidth || 9999, chartBox.clientWidth || 9999) < 600;
+      const svgW = compact ? 380 : 760, rightGap = 10, leftGap = 14, padTop = 34, padBottom = 20, minRowH = 26;
       const svgH = Math.max(340, padTop + padBottom + Math.max(inflows.length, outflows.length) * (minRowH + rightGap));
       const usableH = svgH - padTop - padBottom;
-      const xL = 178, wL = 14, xM = 372, wM = 16, xR = 558, wR = 14;
+      const [xL, wL, xM, wM, xR, wR] = compact ? [100, 10, 175, 12, 252, 10] : [178, 14, 372, 16, 558, 14];
 
       const layoutColumn = (nodes, gap) => {
         const totalGaps = Math.max(0, nodes.length - 1) * gap;
@@ -4899,13 +5173,13 @@
         return `
           <g class="cursor-pointer" onclick="showChart8Detail('${safeLbl}', ${Math.round(n.val)}, ${n.pct.toFixed(2)}, 'Výdaj / Alokace')">
             <rect x="${xR}" y="${n.y}" width="${wR}" height="${n.h}" rx="3" fill="${n.color}"></rect>
-            <text x="${xR + wR + 8}" y="${cy + 4}" text-anchor="start" fill="#f1f5f9" font-size="11" font-weight="700" font-family="Inter, sans-serif">${escapeHtml(n.label)} <tspan fill="#94a3b8" font-weight="600">(${n.pct.toFixed(1)}%)</tspan></text>
+            <text x="${xR + wR + 8}" y="${cy + 4}" text-anchor="start" fill="#f1f5f9" font-size="11" font-weight="700" font-family="Inter, sans-serif">${escapeHtml(n.label)} <tspan fill="#94a3b8" font-weight="600">(${n.pct.toFixed(compact ? 0 : 1)}%)</tspan></text>
           </g>
         `;
       }).join('');
 
       chartBox.innerHTML = `
-        <svg viewBox="0 0 ${svgW} ${svgH}" class="w-full min-w-[640px] h-auto select-none">
+        <svg viewBox="0 0 ${svgW} ${svgH}" class="w-full ${compact ? '' : 'min-w-[640px]'} h-auto select-none">
           ${leftRibbonsSvg}
           ${rightRibbonsSvg}
           <rect x="${xM}" y="${midY}" width="${wM}" height="${midH}" rx="4" fill="#38bdf8"></rect>
