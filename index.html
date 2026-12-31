@@ -1182,6 +1182,7 @@
       if (!Array.isArray(state.trips)) state.trips = [];
       if (!Array.isArray(state.customCategories)) state.customCategories = [];
       if (!state.netWorthSnapshots || typeof state.netWorthSnapshots !== 'object' || Array.isArray(state.netWorthSnapshots)) state.netWorthSnapshots = {};
+      if (!isPlainObj(state.extIgnored)) state.extIgnored = {};
       if (!state.standingAppliedMonths || typeof state.standingAppliedMonths !== 'object' || Array.isArray(state.standingAppliedMonths)) state.standingAppliedMonths = {};
       if (!state.quickTags || typeof state.quickTags !== 'object') {
         state.quickTags = JSON.parse(JSON.stringify(DEFAULT_QUICK_TAGS));
@@ -1246,6 +1247,7 @@
             if (it.origCurrency) item.origCurrency = it.origCurrency;
             if (it.assetManual) item.assetManual = true;
             if (it.soId) item.soId = it.soId;
+            if (it.ext) item.ext = it.ext;
             if (cat === 'Finance') {
               if (it.assetManual && it.asset) {
                 item.asset = it.asset;
@@ -1321,6 +1323,7 @@
         standingAppliedMonths: state.standingAppliedMonths || {},
         migratedT212Name: !!state.migratedT212Name,
         netWorthSnapshots: state.netWorthSnapshots || {},
+        extIgnored: state.extIgnored || {},
         lastModified: state.lastModified || Date.now()
       };
     }
@@ -1630,12 +1633,14 @@
 
     async function pullFromSupabase(showNotify = false) {
       await syncWithCloud({ notify: showNotify });
+      await importLinkedExpenses();
     }
 
     async function pushToSupabase(manual = false) {
       if (manual) {
         clearTimeout(syncTimer);
         await syncWithCloud({ manual: true });
+        await importLinkedExpenses();
         return;
       }
       // Víc úprav rychle za sebou -> jedna synchronizace
@@ -1650,9 +1655,152 @@
       if (document.visibilityState !== 'visible' || !navigator.onLine || !supabaseClient) return;
       try {
         const { data: { session } } = await supabaseClient.auth.getSession();
-        if (session) await syncWithCloud({ notify: true });
+        if (session) {
+          await syncWithCloud({ notify: true });
+          await importLinkedExpenses();
+        }
       } catch {}
     });
+
+    // =========================================================================
+    // VÝDAJE Z GARÁŽE A ZE ZDRAVÍ
+    // -------------------------------------------------------------------------
+    // Obě appky mají data ve stejném Supabase. MONET si z nich výdaje jen čte
+    // a zakládá k nim vlastní položky s pevným id (ext_<zdroj>_<id záznamu>),
+    // takže se nic nezdvojí ani při více zařízeních. Úprava nebo smazání
+    // v Garáži / Zdraví se propíše. item.ext = naposledy načtený stav zdroje.
+    // =========================================================================
+    const EXT_START_DATE = '2027-01-01'; // starší záznamy se nenačítají (jsou zadané ručně)
+    const EXT_CATEGORY = { 'Garáž': 'Doprava', 'Zdraví': 'Zdraví' };
+    const extNet = (val, vat) => (Number(val) || 0) / (vat ? 1.21 : 1);
+    const extJoin = (...parts) => parts.map(x => String(x || '').trim()).filter(Boolean).join(' – ');
+    // Druh výdaje z Garáže na začátek poznámky, pokud už není v názvu ("STK + emise" zůstane)
+    const EXT_SERVICE_LABEL = { service: 'Oprava', stk: 'STK', tires: 'Pneu' };
+    const extServiceNote = r => {
+      const label = EXT_SERVICE_LABEL[r.category] || '';
+      const title = String(r.title || '').trim();
+      return title.toLowerCase().includes(label.toLowerCase()) ? (title || label) : extJoin(label, title);
+    };
+    const EXT_SOURCES = [
+      { key: 'fuel', app: 'Garáž', table: 'car_fuel_logs', dateCol: 'date',
+        amount: r => extNet(r.total_cost, r.vat_deducted), note: r => extJoin('Benzín', r.station_name) },
+      { key: 'serv', app: 'Garáž', table: 'car_service_logs', dateCol: 'date',
+        amount: r => extNet((Number(r.cost_parts) || 0) + (Number(r.cost_labor) || 0), r.vat_deducted), note: extServiceNote },
+      { key: 'hev', app: 'Zdraví', table: 'health_events', dateCol: 'event_date', amount: r => r.price, note: r => r.title },
+      { key: 'hmed', app: 'Zdraví', table: 'health_medications', dateCol: 'start_date', amount: r => r.price, note: r => r.name },
+      { key: 'hvac', app: 'Zdraví', table: 'health_vaccinations', dateCol: 'date_administered', amount: r => r.price, note: r => extJoin('Očkování', r.vaccine_name) },
+      { key: 'hdoc', app: 'Zdraví', table: 'health_documents', dateCol: 'doc_date', amount: r => r.price, note: r => r.title }
+    ];
+    let isImportingExt = false;
+
+    function getExtSource(id) {
+      const m = /^ext_([a-z]+)_/.exec(String(id || ''));
+      return m ? EXT_SOURCES.find(s => s.key === m[1]) || null : null;
+    }
+
+    // '2027-01-05' i časové razítko -> místní datum RRRR-MM-DD
+    function extLocalDate(v) {
+      const s = String(v || '');
+      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+      const d = new Date(s);
+      return isNaN(d) ? '' : localDateStr(d);
+    }
+
+    async function importLinkedExpenses() {
+      const today = localDateStr();
+      if (isImportingExt || !supabaseClient || !navigator.onLine || !cloudSyncedOnce || today < EXT_START_DATE) return;
+      isImportingExt = true;
+      try {
+        // Bez platného přihlášení by databáze vrátila prázdno a vypadalo by to jako smazané záznamy
+        const { data: { session } } = await supabaseClient.auth.getSession();
+        if (!session) return;
+        // O den dřív kvůli časovým pásmům, přesně se filtruje až níž
+        const from = localDateStr(new Date(new Date(EXT_START_DATE + 'T12:00:00').getTime() - 86400000));
+        const [cars, ...results] = await Promise.all([
+          supabaseClient.from('car_vehicles').select('id, name'),
+          ...EXT_SOURCES.map(s => supabaseClient.from(s.table).select('*').gte(s.dateCol, from).order(s.dateCol, { ascending: false }))
+        ]);
+        const carNames = new Map((cars.data || []).map(c => [String(c.id), c.name]));
+        const failed = new Set();
+        let added = 0, changed = false;
+
+        EXT_SOURCES.forEach((src, i) => {
+          const { data, error } = results[i];
+          // Chyba nebo neúplný seznam: na položky z tohoto zdroje nesahat
+          if (error || !Array.isArray(data) || (src.app === 'Garáž' && cars.error)) { failed.add(src.app); return; }
+          const wanted = new Map();
+          data.forEach(r => {
+            const date = extLocalDate(r[src.dateCol]);
+            const amount = Math.round(Number(src.amount(r)) || 0);
+            // Budoucí termíny počkají, až nastanou
+            if (!date || date < EXT_START_DATE || date > today || amount <= 0) return;
+            let note = String(src.note(r) || '').trim() || src.app;
+            if (r.vehicle_id && carNames.size > 1 && carNames.get(String(r.vehicle_id))) note += ` (${carNames.get(String(r.vehicle_id))})`;
+            wanted.set(`ext_${src.key}_${r.id}`, { a: amount, n: note, d: date });
+          });
+
+          const prefix = `ext_${src.key}_`;
+          const moved = [];
+          Object.values(state.monthsData).forEach(month => Object.keys(month).forEach(cat => {
+            if (!Array.isArray(month[cat]) || !month[cat].some(it => String(it.id).startsWith(prefix))) return;
+            month[cat] = month[cat].filter(it => {
+              if (!String(it.id).startsWith(prefix)) return true;
+              const w = wanted.get(it.id);
+              if (!w) {
+                // U neúplného seznamu (limit 1000 řádků) nic nemazat
+                if (data.length >= 1000) return true;
+                changed = true;
+                return false;
+              }
+              wanted.delete(it.id);
+              const old = it.ext;
+              if (old && sameData(old, w)) return true;
+              changed = true;
+              it.ext = w;
+              if (!old) return true;
+              // Ruční úprava v MONETu zůstane, dokud se nezmění tentýž údaj ve zdroji
+              if (old.a !== w.a) it.amount = w.a;
+              if (old.n !== w.n && it.note === old.n) it.note = w.n;
+              if (old.d === w.d) return true;
+              it.ts = extTs(w.d);
+              if (old.d.slice(0, 7) === w.d.slice(0, 7)) return true;
+              moved.push({ cat, it });
+              return false;
+            });
+          }));
+          moved.forEach(({ cat, it }) => {
+            const ym = it.ext.d.slice(0, 7);
+            ensureMonthExists(ym);
+            state.monthsData[ym][cat].push(it);
+          });
+
+          [...wanted].sort((a, b) => a[1].d.localeCompare(b[1].d)).forEach(([id, w]) => {
+            if (state.extIgnored?.[id]) return;
+            const ym = w.d.slice(0, 7);
+            ensureMonthExists(ym);
+            state.monthsData[ym][EXT_CATEGORY[src.app]].push({ id, amount: w.a, note: w.n, ts: extTs(w.d), ext: w });
+            added++;
+            changed = true;
+          });
+        });
+
+        if (changed) {
+          saveState();
+          renderAll();
+          if (state.activeModalCell) renderCellModalContent();
+        }
+        if (failed.size) showToast(`⚠️ Nepodařilo se načíst výdaje: ${[...failed].join(', ')}`, 'warn');
+        else if (added) showToast(`🔗 Z Garáže a Zdraví přidáno položek: ${added}`);
+      } catch (err) {
+        console.warn('Import z Garáže a Zdraví:', err);
+      } finally {
+        isImportingExt = false;
+      }
+    }
+
+    function extTs(date) {
+      return `${date.slice(8, 10)}.${date.slice(5, 7)}.`;
+    }
 
 
     function copySqlGrantCommand() {
@@ -2805,6 +2953,7 @@
               class="w-full bg-transparent text-xs font-bold text-white focus:outline-none border-b border-transparent focus:border-cyan-500 pb-0.5" />
             <div class="flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
               ${it.ts ? `<span class="font-mono">${escapeHtml(it.ts)}</span>` : ''}
+              ${getExtSource(it.id) ? `<span class="text-cyan-300 font-bold">🔗 ${getExtSource(it.id).app}</span>` : ''}
               ${cat === 'Finance' && it.asset ? `<span class="text-violet-300 font-bold">📈 ${escapeHtml(it.asset)}</span>` : ''}
               ${it.tripSubcat ? `<span class="text-amber-300 font-bold">🏖️ ${escapeHtml(it.tripSubcat)}</span>` : ''}
             </div>
@@ -2865,8 +3014,13 @@
       const { ym, cat } = state.activeModalCell;
       const item = state.monthsData[ym]?.[cat]?.[origIdx];
       if (!item) return;
-      openConfirmModal('Smazat položku?', `${item.note || cat} (${formatCZK(item.amount)})`, () => {
-        state.monthsData[ym][cat].splice(origIdx, 1);
+      const extSrc = getExtSource(item.id);
+      const extHint = extSrc ? `. Smaže se jen v MONETu, v appce ${extSrc.app} záznam zůstane.` : '';
+      openConfirmModal('Smazat položku?', `${item.note || cat} (${formatCZK(item.amount)})${extHint}`, () => {
+        const idx = state.monthsData[ym][cat].findIndex(x => x.id === item.id);
+        if (idx < 0) return;
+        if (extSrc) state.extIgnored = { ...(state.extIgnored || {}), [item.id]: true };
+        state.monthsData[ym][cat].splice(idx, 1);
         saveState();
         renderCellModalContent();
         renderMatrix();
