@@ -5260,28 +5260,79 @@
       // Na telefonu užší rozvržení, aby se diagram vešel bez posouvání do strany
       const compact = Math.min(window.innerWidth || 9999, chartBox.clientWidth || 9999) < 600;
       const svgW = compact ? 380 : 760, rightGap = 10, leftGap = 14, padTop = 34, padBottom = 20, minRowH = 26;
-      const svgH = Math.max(340, padTop + padBottom + Math.max(inflows.length, outflows.length) * (minRowH + rightGap));
+      // Dlouhé popisky se zalomí do více řádků, aby se vešly vedle diagramu
+      const wrapLabel = (text, maxChars) => {
+        const words = String(text).split(/\s+/).filter(Boolean);
+        const lines = [];
+        let cur = '';
+        words.forEach(w => {
+          if (!cur) cur = w;
+          else if ((cur + ' ' + w).length <= maxChars) cur += ' ' + w;
+          else { lines.push(cur); cur = w; }
+        });
+        if (cur) lines.push(cur);
+        return lines.length ? lines : [''];
+      };
+      const labelSvg = (x, cy, anchor, label, pctTxt, maxChars) => {
+        const lines = wrapLabel(label, maxChars);
+        const pctFits = (lines[lines.length - 1] + ' ' + pctTxt).length <= maxChars;
+        if (!pctFits) lines.push('');
+        const lineH = 12;
+        const y0 = cy + 4 - ((lines.length - 1) * lineH) / 2;
+        return `<text x="${x}" y="${y0}" text-anchor="${anchor}" fill="#f1f5f9" font-size="11" font-weight="700" font-family="Inter, sans-serif">${
+          lines.map((ln, i) => {
+            const isLast = i === lines.length - 1;
+            const pct = isLast ? `${ln ? ' ' : ''}<tspan fill="#94a3b8" font-weight="600">${pctTxt}</tspan>` : '';
+            return `<tspan x="${x}" dy="${i === 0 ? 0 : lineH}">${escapeHtml(ln)}${pct}</tspan>`;
+          }).join('')
+        }</text>`;
+      };
+      const leftMaxChars = compact ? 14 : 26;
+      const rightMaxChars = compact ? 18 : 28;
+      const LINE_H = 12;
+      const labelLineCount = (label, pctTxt, maxChars) => {
+        const lines = wrapLabel(label, maxChars);
+        return lines.length + ((lines[lines.length - 1] + ' ' + pctTxt).length <= maxChars ? 0 : 1);
+      };
+      const pctOf = n => (n.val / Math.max(sumIn, sumOut)) * 100;
+      const leftLc = inflows.map(n => labelLineCount(n.label, `(${pctOf(n).toFixed(0)}%)`, leftMaxChars));
+      const rightLc = outflows.map(n => labelLineCount(n.label, `(${pctOf(n).toFixed(compact ? 0 : 1)}%)`, rightMaxChars));
+      const colNeed = (lcs, gap) => lcs.reduce((s2, lc) => s2 + lc * LINE_H + 4, 0) + Math.max(0, lcs.length - 1) * gap;
+
+      const svgH = Math.max(340, padTop + padBottom + Math.max(inflows.length, outflows.length) * (minRowH + rightGap),
+        padTop + padBottom + colNeed(leftLc, leftGap) + 40, padTop + padBottom + colNeed(rightLc, rightGap) + 40);
       const usableH = svgH - padTop - padBottom;
       const [xL, wL, xM, wM, xR, wR] = compact ? [100, 10, 175, 12, 252, 10] : [178, 14, 372, 16, 558, 14];
 
-      const layoutColumn = (nodes, gap) => {
+      const layoutColumn = (nodes, gap, lcs) => {
         const totalGaps = Math.max(0, nodes.length - 1) * gap;
         const availForBars = Math.max(60, usableH - totalGaps);
         const rawHeights = nodes.map(n => Math.max(6, (n.val / totalFlow) * availForBars));
         const rawSum = rawHeights.reduce((s, h) => s + h, 0);
         const scale = rawSum > availForBars ? (availForBars / rawSum) : 1;
         const heights = rawHeights.map(h => h * scale);
-        const totalColH = heights.reduce((s, h) => s + h, 0) + totalGaps;
+        const needs = heights.map((h, i) => (lcs[i] || 1) * LINE_H + 4);
+        // Když se popisky nevejdou, zmenši sloupce tak, aby se vešlo všechno
+        for (let k = 0; k < 6; k++) {
+          const tot = heights.reduce((a2, h, i) => a2 + Math.max(h, needs[i]), 0);
+          if (tot <= availForBars) break;
+          const f = Math.max(0.3, (availForBars - needs.reduce((a2, nd, i) => a2 + (heights[i] < nd ? nd : 0), 0)) /
+            Math.max(1, heights.reduce((a2, h, i) => a2 + (h >= needs[i] ? h : 0), 0)));
+          for (let i = 0; i < heights.length; i++) if (heights[i] >= needs[i]) heights[i] *= Math.min(1, f);
+        }
+        const slots = heights.map((h, i) => Math.max(h, needs[i]));
+        const totalColH = slots.reduce((s, h) => s + h, 0) + totalGaps;
         let curY = padTop + (usableH - totalColH) / 2;
         return nodes.map((n, i) => {
-          const y = curY, h = heights[i];
-          curY += h + gap;
+          const h = heights[i];
+          const y = curY + (slots[i] - h) / 2;
+          curY += slots[i] + gap;
           return { ...n, y, h, pct: (n.val / totalFlow) * 100 };
         });
       };
 
-      const leftNodes = layoutColumn(inflows, leftGap);
-      const rightNodes = layoutColumn(outflows, rightGap);
+      const leftNodes = layoutColumn(inflows, leftGap, leftLc);
+      const rightNodes = layoutColumn(outflows, rightGap, rightLc);
       const midH = Math.max(120, Math.min(usableH * 0.88, rightNodes.reduce((s, n) => s + n.h, 0)));
       const midY = padTop + (usableH - midH) / 2;
 
@@ -5310,13 +5361,14 @@
           onclick="showChart8Detail('${safeLbl}', ${Math.round(n.val)}, ${n.pct.toFixed(2)}, 'Výdaj / Alokace')"></path>`;
       }).join('');
 
+
       const leftNodesSvg = leftNodes.map(n => {
         const cy = n.y + n.h / 2;
         const safeLbl = escapeHtml(n.label).replace(/'/g, '');
         return `
           <g class="cursor-pointer" onclick="showChart8Detail('${safeLbl}', ${Math.round(n.val)}, ${n.pct.toFixed(2)}, 'Příjem / Zdroj')">
             <rect x="${xL}" y="${n.y}" width="${wL}" height="${n.h}" rx="3" fill="${n.color}"></rect>
-            <text x="${xL - 8}" y="${cy + 4}" text-anchor="end" fill="#f1f5f9" font-size="11" font-weight="700" font-family="Inter, sans-serif">${escapeHtml(n.label)} <tspan fill="#94a3b8" font-weight="600">(${n.pct.toFixed(0)}%)</tspan></text>
+            ${labelSvg(xL - 8, cy, 'end', n.label, `(${n.pct.toFixed(0)}%)`, leftMaxChars)}
           </g>
         `;
       }).join('');
@@ -5327,7 +5379,7 @@
         return `
           <g class="cursor-pointer" onclick="showChart8Detail('${safeLbl}', ${Math.round(n.val)}, ${n.pct.toFixed(2)}, 'Výdaj / Alokace')">
             <rect x="${xR}" y="${n.y}" width="${wR}" height="${n.h}" rx="3" fill="${n.color}"></rect>
-            <text x="${xR + wR + 8}" y="${cy + 4}" text-anchor="start" fill="#f1f5f9" font-size="11" font-weight="700" font-family="Inter, sans-serif">${escapeHtml(n.label)} <tspan fill="#94a3b8" font-weight="600">(${n.pct.toFixed(compact ? 0 : 1)}%)</tspan></text>
+            ${labelSvg(xR + wR + 8, cy, 'start', n.label, `(${n.pct.toFixed(compact ? 0 : 1)}%)`, rightMaxChars)}
           </g>
         `;
       }).join('');

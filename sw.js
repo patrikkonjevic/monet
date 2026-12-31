@@ -1,4 +1,4 @@
-const CACHE_NAME = 'monet-offline-v2';
+const CACHE_NAME = 'monet-offline-v3';
 const CORE_ASSETS = ['./', './index.html', './manifest.json', './icon.png'];
 
 self.addEventListener('install', (e) => {
