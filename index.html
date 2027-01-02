@@ -156,6 +156,23 @@
   <div id="toastContainer" class="fixed bottom-20 right-4 z-[80] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
 
   <!-- CONFIRM DELETE MODAL -->
+  <div id="backupModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80" onclick="if(event.target===this)closeBackupModal()">
+    <div class="w-full max-w-sm rounded-2xl border border-slate-700 bg-slate-900 p-4 space-y-3 shadow-2xl max-h-[85vh] overflow-y-auto">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-extrabold text-white">💾 Záloha a obnovení</h3>
+        <button type="button" onclick="closeBackupModal()" class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 text-xs font-bold">✕</button>
+      </div>
+      <button type="button" onclick="exportJsonBackup()" class="w-full px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition">⬇️ Stáhnout zálohu do souboru</button>
+      <label class="block w-full px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold text-center cursor-pointer transition">⬆️ Obnovit ze souboru
+        <input type="file" id="backupFileInput" accept=".json,application/json,text/plain" class="hidden" onchange="restoreFromFile(this)" />
+      </label>
+      <div>
+        <div class="text-xs font-bold text-slate-300 mb-1.5">Automatické zálohy v cloudu</div>
+        <div id="cloudBackupList" class="space-y-1.5 text-xs text-slate-400"></div>
+      </div>
+    </div>
+  </div>
+
   <div id="confirmDeleteModal" class="fixed inset-0 z-[70] hidden bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-slate-900 border border-rose-500/50 rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4">
       <div class="flex items-start gap-3">
@@ -247,8 +264,8 @@
             <span>☁️</span>
             <span class="hidden sm:inline">Sync</span>
           </button>
-          <button type="button" onclick="exportJsonBackup()" class="hidden md:block px-2 py-1 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 text-xs font-semibold transition">
-            JSON
+          <button type="button" onclick="openBackupModal()" title="Záloha a obnovení" class="px-2 py-1 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 text-xs font-semibold transition flex items-center gap-1">
+            <span>💾</span><span class="hidden md:inline">Záloha</span>
           </button>
         </div>
       </div>
@@ -994,13 +1011,14 @@
     // =========================================================================
     // 4. CONFIRM MODAL & NEW MONTH MODAL
     // =========================================================================
-    function openConfirmModal(title, desc, onConfirm) {
+    function openConfirmModal(title, desc, onConfirm, actionLabel = 'Smazat') {
       const modal = document.getElementById('confirmDeleteModal');
       if (!modal) return;
       document.getElementById('confirmModalTitle').textContent = title || 'Opravdu smazat?';
       document.getElementById('confirmModalDesc').textContent = desc || 'Tato akce je nevratná.';
       pendingConfirmCallback = onConfirm;
       const btn = document.getElementById('confirmModalActionBtn');
+      btn.textContent = actionLabel;
       btn.onclick = () => {
         const cb = pendingConfirmCallback;
         closeConfirmModal();
@@ -1498,6 +1516,49 @@
       return merged;
     }
 
+    // Společný předek (base) mohl vzniknout ve starší verzi appky. Převedeme ho stejnou normalizací
+    // jako data v zařízení, aby se doplněná prázdná pole netvářila jako úpravy od uživatele.
+    function normalizePayloadCopy(payload) {
+      if (!payload || !isPlainObj(payload.monthsData) || !Object.keys(payload.monthsData).length) return payload;
+      const clone = v => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+      const keys = Object.keys(getSerializablePayload());
+      const saved = { selectedAsset: state.selectedAsset };
+      keys.forEach(k => { saved[k] = state[k]; });
+      try {
+        keys.forEach(k => { state[k] = clone(payload[k]); });
+        normalizeAndMigrateState();
+        return clone(getSerializablePayload());
+      } catch (e) {
+        console.warn('Normalizace předka:', e);
+        return payload;
+      } finally {
+        Object.assign(state, saved);
+        rebuildCategoryLists();
+      }
+    }
+
+    // Denní záloha v cloudu: stav před první změnou daného dne (řádek zaloha-RRRR-MM-DD, drží se 30 dní)
+    const CLOUD_BACKUP_KEY = 'monet_cloud_backup_day_v1';
+    async function insertCloudBackup(id, payload) {
+      const { error } = await supabaseClient.from(DB_TABLE)
+        .insert({ id, payload, updated_at: new Date().toISOString() });
+      if (error && error.code !== '23505') { console.warn('Záloha v cloudu:', error); return false; }
+      return true;
+    }
+
+    async function backupCloudDaily(remotePayload) {
+      const day = localDateStr();
+      try { if (localStorage.getItem(CLOUD_BACKUP_KEY) === day) return; } catch {}
+      try {
+        if (!await insertCloudBackup(`zaloha-${day}`, remotePayload)) return;
+        try { localStorage.setItem(CLOUD_BACKUP_KEY, day); } catch {}
+        const limit = `zaloha-${localDateStr(new Date(Date.now() - 30 * 86400000))}`;
+        const { data: rows } = await supabaseClient.from(DB_TABLE).select('id').like('id', 'zaloha-%');
+        const oldIds = (rows || []).map(r => r.id).filter(id => /^zaloha-\d{4}-\d{2}-\d{2}/.test(id) && id < limit);
+        if (oldIds.length) await supabaseClient.from(DB_TABLE).delete().in('id', oldIds);
+      } catch (e) { console.warn('Denní záloha:', e); }
+    }
+
     function applyPayloadToState(payload) {
       Object.assign(state, payload);
       normalizeAndMigrateState();
@@ -1575,12 +1636,19 @@
           const remoteChanged = remote.updated_at !== syncMeta.remoteUpdatedAt;
           let next = local;
           if (remoteChanged) {
-            const freshDevice = !syncMeta.base && !(Number(local.lastModified) > 0);
-            next = freshDevice
-              ? JSON.parse(JSON.stringify(remote.payload))   // nové zařízení bez vlastních dat -> převzít cloud
-              : mergePayloads(syncMeta.base, local, remote.payload);
+            // Bez společného předka nejde poznat, co je tu nové a co jen zastaralé -> platí cloud.
+            // (Dřív se slučovalo i tak a staré zařízení přepsalo novější data.)
+            const adoptCloud = !syncMeta.base;
+            if (adoptCloud) {
+              try { localStorage.setItem('monet_rescue_v1', JSON.stringify(local)); } catch {}
+            }
+            next = adoptCloud
+              ? JSON.parse(JSON.stringify(remote.payload))
+              : mergePayloads(normalizePayloadCopy(syncMeta.base), local, remote.payload);
             if (!sameData(withoutTs(next), withoutTs(local))) {
               applyPayloadToState(next);
+              // Položky zadané offline přidat i k převzatým datům
+              if (adoptCloud && applyOfflineQueueToState() > 0) next = JSON.parse(JSON.stringify(getSerializablePayload()));
               renderAll();
               remoteChangesApplied = true;
             }
@@ -1595,6 +1663,8 @@
             else if (notify && remoteChangesApplied) showToast('☁️ Data načtena ze Supabase.');
             return;
           }
+
+          await backupCloudDaily(remote.payload);
 
           // Podmíněný zápis: projde jen pokud cloud mezitím nikdo nezměnil
           const ts = new Date().toISOString();
@@ -1819,10 +1889,74 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `monet-backup-${getCurrentYearMonth()}.json`;
+      a.download = `monet-zaloha-${localDateStr()}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      showToast('💾 Záloha JSON stažena.');
+      showToast('💾 Záloha stažena.');
+    }
+
+    function closeBackupModal() {
+      document.getElementById('backupModal')?.classList.add('hidden');
+    }
+
+    async function openBackupModal() {
+      document.getElementById('backupModal')?.classList.remove('hidden');
+      const box = document.getElementById('cloudBackupList');
+      if (!box) return;
+      if (!navigator.onLine || !supabaseClient) { box.textContent = 'Zobrazí se po připojení k internetu.'; return; }
+      box.textContent = 'Načítám…';
+      const { data, error } = await supabaseClient.from(DB_TABLE).select('id').like('id', 'zaloha-%');
+      if (error) { box.textContent = 'Zálohy se nepodařilo načíst.'; return; }
+      const ids = (data || []).map(r => r.id).filter(id => /^zaloha-[\d-]+$/.test(id)).sort().reverse();
+      box.innerHTML = ids.length ? ids.map(id => {
+        const [y, m, d, t] = id.replace('zaloha-', '').split('-');
+        const label = `${+d}. ${+m}. ${y}` + (t ? ` ${t.slice(0, 2)}:${t.slice(2)} (před obnovením)` : ' (před první změnou dne)');
+        return `<button type="button" onclick="restoreFromCloud('${id}')" class="w-full text-left px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 font-semibold">↩️ ${label}</button>`;
+      }).join('') : 'Zatím žádné. První vznikne při nejbližší změně.';
+    }
+
+    function restoreFromFile(input) {
+      const file = input.files && input.files[0];
+      input.value = '';
+      if (!file) return;
+      file.text().then(t => confirmRestore(JSON.parse(t), file.name))
+        .catch(() => showToast('❌ Soubor se nepodařilo přečíst.', 'error'));
+    }
+
+    async function restoreFromCloud(id) {
+      const { data, error } = await supabaseClient.from(DB_TABLE).select('payload').eq('id', id).maybeSingle();
+      if (error || !data) { showToast('❌ Zálohu se nepodařilo načíst.', 'error'); return; }
+      confirmRestore(data.payload, id.replace('zaloha-', ''));
+    }
+
+    function confirmRestore(payload, label) {
+      const p = payload && payload.payload ? payload.payload : payload;
+      const months = p && isPlainObj(p.monthsData) ? Object.keys(p.monthsData) : [];
+      if (!months.length || !Array.isArray(p.trips) || !Array.isArray(p.assetClasses)) {
+        showToast('❌ Tohle není záloha MONETu.', 'error');
+        return;
+      }
+      const count = months.reduce((n, ym) => n + Object.values(p.monthsData[ym] || {})
+        .reduce((k, l) => k + (Array.isArray(l) ? l.length : 0), 0), 0);
+      openConfirmModal('Obnovit ze zálohy?',
+        `${label}: ${months.length} měsíců, ${count} položek. Nahradí všechna současná data na všech zařízeních. Současný stav se předtím uloží do záloh v cloudu.`,
+        () => restorePayload(p), 'Obnovit');
+    }
+
+    async function restorePayload(p) {
+      if (!navigator.onLine || !supabaseClient) { showToast('⚠️ Obnovení potřebuje internet.', 'warn'); return; }
+      const now = new Date();
+      const hm = String(now.getHours()).padStart(2, '0') + String(now.getMinutes()).padStart(2, '0');
+      clearTimeout(syncTimer);
+      while (isPushingSupabase) await new Promise(r => setTimeout(r, 200));
+      await syncWithCloud(); // nejdřív srovnat s cloudem, ať se obnovená data nesloučí se staršími
+      const saved = await insertCloudBackup(`zaloha-${localDateStr()}-${hm}`, JSON.parse(JSON.stringify(getSerializablePayload())));
+      if (!saved) { showToast('❌ Současný stav se nepodařilo zálohovat, nic jsem nezměnil.', 'error'); return; }
+      applyPayloadToState(JSON.parse(JSON.stringify(p)));
+      saveState(true);
+      renderAll();
+      closeBackupModal();
+      await syncWithCloud({ manual: true });
     }
 
     // =========================================================================
